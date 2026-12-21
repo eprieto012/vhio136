@@ -23,6 +23,7 @@ suppressPackageStartupMessages({
 })
 setup_dir <- normalizePath("../setup", mustWork = TRUE)
 project_dir <- normalizePath(file.path(setup_dir, ".."), mustWork = TRUE)
+source(file.path(setup_dir, "plot-font.R"))
 tcrlib_dir <- file.path(project_dir, "resources", "tcr-library")
 results_dir <- file.path(project_dir, "results", "tcr-library")
 # --- Counts in results/tcr-library/<screen>/<sample>/ unless TCRLIB_COUNTS_DIR is set ---

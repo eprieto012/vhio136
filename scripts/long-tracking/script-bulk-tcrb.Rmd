@@ -25,6 +25,7 @@ suppressPackageStartupMessages({
 })
 setup_dir <- normalizePath("../setup", mustWork = TRUE)
 project_dir <- normalizePath(file.path(setup_dir, ".."), mustWork = TRUE)
+source(file.path(setup_dir, "plot-font.R"))
 source(file.path(setup_dir, "functions-long-tracking.R"))
 # --- Reattach dplyr so the sourced functions do not mask its verbs ---
 suppressPackageStartupMessages(
@@ -96,7 +97,7 @@ names(pbl_fc) <- patient
 names(biopsy) <- patient
 ```
 
-# figs. 1b,c
+# PBL-TIL overlap
 
 Overlap between PBL d0 and tumor CDR3β clonotypes, with peripheral trajectories of overlapping clonotypes.
 
@@ -132,7 +133,7 @@ high_overlap$summary
 high_overlap$clones
 ```
 
-# fig. 1d
+# top 30 clonotypes
 
 Top-30 peripheral CDR3β trajectories across time points.
 
@@ -150,23 +151,373 @@ for (i in names(pbl$RIO136)) {
 plots_list[["traj_pbl_top30"]] <- wrap_plots(traj_plots, ncol = 3)
 ```
 
-Internal control: Newly detected CDR3β clonotype trajectories across blood timepoints.
+# healthy-donor control
+
+The peripheral TCRβ repertoire of 5 healthy donors (HD) followed over time, as a control for the expansion waves of the
+patient.
+
+- HD: hd106, hd159, hd196, hd197, hd199 (`data/bulk-tcrb/healthy/`), sampled at d0, d46, d131 and d167 (hd197 has
+  no d167).
+- Patient (RIO136): only the four timepoints that match the HD schedule (d0, d42, d140, d166), so every individual has
+  the same number of previous samples when a clonotype is called newly detected. The d14 wave is therefore not in this
+  comparison, and the d42 wave is called against d0 only.
+- Expansion criterion, as for the patient's newly emerging clonotypes and expansion waves: CDR3β AA clonotype absent (or below the 1e-3 % filter) at every previous
+  timepoint, count >= 5 and FC >= 10 over the 1e-3 % floor (frequency >= 0.01 %).
+- Templates: the Adaptive `count (templates/reads)` column, identical in every row of these files to
+  `estimatedNumberGenomes`: the number of genomes in the DNA input that carry the rearrangement, estimated by Adaptive
+  from the reads with synthetic spike-in templates. A productive (in-frame) TCRβ template is therefore roughly one T
+  cell.
+- Depth: in-frame templates range from 21.7k (patient d0) to 127k (HD). A clonotype stable at 0.01 % is missed ~11 % of
+  the time at 21.7k templates and almost never at 110k, so a shallow earlier sample makes clonotypes look new later.
+  Panels (a) and (b) therefore rarefy every sample (templates drawn without replacement) to 20,000 templates, just below
+  the smallest sample, 10 times. Panel (c) is at original depth, because each rarefied draw keeps different clonotypes.
+
+Figure: `hd_expansion.pdf` (legend below the figure chunk). Objects of this section start with `hd_` so that the
+sections after it are not affected.
 
 ```{r}
-traj_plots <- list()
-for (i in names(pbl$RIO136)[-1]) {
-  p_new_i <- plot_newly_detected_trajectories(pbl$RIO136,
-                                              target_time = i,
-                                              top_n = 30,
-                                              clonotype_by = "aminoAcid")
-  if (!is.null(p_new_i)) {
-    traj_plots[[i]] <- p_new_i
-  }
-}
-plots_list[["traj_pbl_unseen"]] <- wrap_plots(traj_plots, ncol = 3)
+hd_ids <- c("hd106", "hd159", "hd196", "hd197", "hd199")
+hd_patient <- "RIO136"
+hd_individual_levels <- c(hd_ids, hd_patient)
+hd_matched_tp <- c("d0", "d42", "d140", "d166")
+# --- Expansion criterion of the newly emerging clonotypes and expansion waves (set again there, same values) ---
+floor_y <- 1e-3
+fc_cutoff <- 10
+min_count <- 5
+hd_rarefy_depth <- 20000
+hd_n_rarefy <- 10
+# --- Trajectory line width in panel (c): thinner than the expansion-wave panels (0.25), RIO136 has > 200 lines ---
+hd_traj_linewidth <- 0.15
 ```
 
-# fig. S2a
+## data
+
+```{r, warning=FALSE}
+# --- All in-frame clonotypes (min_freq = 0): rarefaction needs every template; the 1e-3 % filter comes after.
+# --- load_data() sets the global min_freq: the value of the data section is put back afterwards ---
+min_freq_main <- min_freq
+load_data(samples = "blood",
+          datapath.pbl = bulk_dir,
+          output.list.name = "hd_pbl_all",
+          technology = "adaptive",
+          min_freq = 0)
+load_data(samples = hd_ids,
+          datapath.pbl = file.path(bulk_dir, "healthy"),
+          output.list.name = "hd_pbl",
+          technology = "adaptive",
+          min_freq = 0)
+min_freq <- min_freq_main
+# --- The fold-change tables made by load_data() are not used here ---
+rm(hd_pbl_all_fc, hd_pbl_fc)
+stopifnot(all(hd_matched_tp %in% names(hd_pbl_all$blood)))
+hd_samples_all <- c(setNames(list(hd_pbl_all$blood[hd_matched_tp]), hd_patient), hd_pbl[hd_ids])
+rm(hd_pbl_all, hd_pbl)
+# --- In-frame templates per sample ---
+hd_depth <- bind_rows(lapply(names(hd_samples_all), function(i) {
+  tibble(individual = i,
+         timepoint = names(hd_samples_all[[i]]),
+         templates = vapply(hd_samples_all[[i]], function(x) sum(x$count), numeric(1)))
+}))
+print(hd_depth, n = Inf)
+stopifnot(all(hd_depth$templates >= hd_rarefy_depth))
+```
+
+Original depth: the same 1e-3 % filter as `load_data(min_freq = 1e-3)` in the data section (frequency over all
+in-frame templates, then filtered).
+
+```{r}
+filter_floor <- function(x) x[x$freq_in >= floor_y, ]
+hd_samples_orig <- lapply(hd_samples_all, function(tp) lapply(tp, filter_floor))
+```
+
+Internal control: at original depth, the patient's samples are exactly those of the data section, used by every other
+figure.
+
+```{r}
+drop_rownames <- function(x) {
+  rownames(x) <- NULL
+  x
+}
+stopifnot(identical(lapply(hd_samples_orig[[hd_patient]], drop_rownames),
+                    lapply(pbl$RIO136[hd_matched_tp], drop_rownames)))
+```
+
+Rarefaction: templates of each sample drawn without replacement down to `hd_rarefy_depth`, `hd_n_rarefy` times (fixed
+seeds).
+
+```{r}
+rarefy_timepoint <- function(x, depth, seed) {
+  set.seed(seed)
+  draws <- sample(rep.int(seq_len(nrow(x)), x$count), depth)
+  x$count <- tabulate(draws, nbins = nrow(x))
+  x <- x[x$count > 0, ]
+  x$freq_in <- x$count / depth * 100
+  filter_floor(x)
+}
+hd_samples_rar <- lapply(seq_len(hd_n_rarefy), function(r) {
+  out <- lapply(seq_along(hd_samples_all), function(i) {
+    tp <- hd_samples_all[[i]]
+    res <- lapply(seq_along(tp), function(j) rarefy_timepoint(tp[[j]], hd_rarefy_depth, seed = 1000 * r + 10 * i + j))
+    names(res) <- names(tp)
+    res
+  })
+  names(out) <- names(hd_samples_all)
+  out
+})
+```
+
+## similarity with d0
+
+Morisita-Horn index of every follow-up sample with d0, on CDR3β AA clonotype frequencies: 2 Σ p_i q_i / (Σ p_i² +
+Σ q_i²); 1 = same clonotypes in the same proportions, 0 = no shared clonotypes. In these very polyclonal repertoires
+Σ p² (~1e-4) is of the order of 1 / templates, so the index falls when a sample is shallow; it is therefore computed on
+the same rarefied draws as the counts (every sample at 20,000 templates; mean and range of the draws). For reference
+the log also prints it at original depth (all in-frame templates, no filter) next to the original Morisita index,
+which uses the unbiased Σ x(x-1) / (X(X-1)) and corrects for depth.
+
+```{r}
+# --- Numeric, not integer: products of counts overflow integers ---
+aa_counts <- function(x) tapply(as.numeric(x$count), x$aminoAcid, sum)
+morisita_horn <- function(a, b) {
+  x <- aa_counts(a)
+  y <- aa_counts(b)
+  p <- x / sum(x)
+  q <- y / sum(y)
+  shared <- intersect(names(p), names(q))
+  2 * sum(p[shared] * q[shared]) / (sum(p^2) + sum(q^2))
+}
+morisita <- function(a, b) {
+  x <- aa_counts(a)
+  y <- aa_counts(b)
+  nx <- sum(x)
+  ny <- sum(y)
+  shared <- intersect(names(x), names(y))
+  lx <- sum(x * (x - 1)) / (nx * (nx - 1))
+  ly <- sum(y * (y - 1)) / (ny * (ny - 1))
+  2 * sum(x[shared] * y[shared]) / ((lx + ly) * nx * ny)
+}
+# --- Similarity of every follow-up timepoint with d0 ---
+similarity_d0 <- function(tp_list) {
+  tp <- tcr_timepoint_levels(tp_list)
+  tibble(timepoint = tp[-1],
+         day = tcr_timepoint_days(tp[-1]),
+         morisita_horn = vapply(tp[-1], function(t) morisita_horn(tp_list[[tp[1]]], tp_list[[t]]), numeric(1)),
+         morisita = vapply(tp[-1], function(t) morisita(tp_list[[tp[1]]], tp_list[[t]]), numeric(1)))
+}
+per_individual <- function(samples, fun) {
+  bind_rows(lapply(names(samples), function(i) mutate(fun(samples[[i]]), individual = i)))
+}
+hd_similarity_df <- bind_rows(lapply(seq_len(hd_n_rarefy), function(r) {
+  per_individual(hd_samples_rar[[r]], similarity_d0)
+})) %>%
+  group_by(individual, timepoint, day) %>%
+  summarise(value = mean(morisita_horn), lo = min(morisita_horn), hi = max(morisita_horn), .groups = "drop")
+print(hd_similarity_df %>% arrange(individual, day), n = Inf)
+# --- Reference only: original depth, all in-frame templates ---
+print(per_individual(hd_samples_all, similarity_d0) %>% arrange(individual, day), n = Inf)
+```
+
+## newly expanded clonotypes
+
+```{r}
+# --- Clonotypes called newly expanded at any follow-up (criterion of the expansion waves) ---
+expanded_selection <- function(tp_list) {
+  apply_newly_detected_fc_cutoff(
+    get_newly_detected_fc_all(tp_list,
+                              floor_y = floor_y,
+                              clonotype_by = "aminoAcid",
+                              min_count = min_count),
+    fc_cutoff = fc_cutoff
+  )$data %>%
+    filter(selected_by_cutoff)
+}
+# --- Number of newly expanded clonotypes per follow-up timepoint ---
+expanded_counts <- function(tp_list) {
+  follow_up <- tcr_timepoint_levels(tp_list)[-1]
+  sel <- expanded_selection(tp_list)
+  tibble(timepoint = follow_up,
+         day = tcr_timepoint_days(follow_up),
+         n_expanded = vapply(follow_up, function(t) sum(sel$target_time == t), numeric(1)))
+}
+hd_depth_levels <- c("Original depth",
+                     paste0("Rarefied to ", format(hd_rarefy_depth, big.mark = ","), " templates (", hd_n_rarefy,
+                            " draws)"))
+# --- Original depth: one value; rarefied: mean and range of the draws ---
+hd_expanded_df <- bind_rows(
+  per_individual(hd_samples_orig, expanded_counts) %>%
+    transmute(individual, timepoint, day, value = n_expanded, lo = NA_real_, hi = NA_real_,
+              depth = hd_depth_levels[1]),
+  bind_rows(lapply(seq_len(hd_n_rarefy), function(r) per_individual(hd_samples_rar[[r]], expanded_counts))) %>%
+    group_by(individual, timepoint, day) %>%
+    summarise(value = mean(n_expanded), lo = min(n_expanded), hi = max(n_expanded), .groups = "drop") %>%
+    mutate(depth = hd_depth_levels[2])
+)
+print(hd_expanded_df %>% arrange(depth, individual, day), n = Inf)
+# --- The rarefied draws are summarised: free them ---
+rm(hd_samples_rar)
+```
+
+Original depth, per individual and follow-up: clonotypes called, median frequency when called, and how many are still
+above the 1e-3 % filter at the last sample (NA for the follow-up that is itself the last sample).
+
+```{r}
+hd_follow_up_levels <- c("1st follow-up (d42 / d46)", "2nd follow-up (d140 / d131)", "3rd follow-up (d166 / d167)")
+# --- Frequency at every timepoint of the clonotypes called newly expanded at any follow-up ---
+expanded_trajectories <- function(tp_list) {
+  tp <- tcr_timepoint_levels(tp_list)
+  sel <- expanded_selection(tp_list) %>%
+    transmute(clone_id = as.character(clone_id),
+              target_time,
+              follow_up = factor(hd_follow_up_levels[match(target_time, tp) - 1], levels = hd_follow_up_levels))
+  freqs <- bind_rows(tp_list, .id = "timepoint") %>%
+    mutate(clone_id = as.character(aminoAcid)) %>%
+    group_by(timepoint, clone_id) %>%
+    summarise(freq_in = sum(freq_in), .groups = "drop")
+  expand_grid(clone_id = sel$clone_id, timepoint = tp) %>%
+    left_join(freqs, by = c("timepoint", "clone_id")) %>%
+    left_join(sel, by = "clone_id") %>%
+    mutate(day = tcr_timepoint_days(timepoint),
+           freq_in = replace_na(freq_in, 0))
+}
+hd_traj_df <- per_individual(hd_samples_orig, expanded_trajectories)
+hd_traj_summary <- hd_traj_df %>%
+  group_by(individual) %>%
+  mutate(last_day = max(day)) %>%
+  group_by(individual, follow_up) %>%
+  summarise(n_expanded = n_distinct(clone_id),
+            at_call_median_pct = median(freq_in[timepoint == target_time]),
+            still_detected_last = if (all((day == last_day)[timepoint == target_time])) NA_integer_
+                                  else n_distinct(clone_id[day == last_day & freq_in > 0]),
+            .groups = "drop")
+print(hd_traj_summary, n = Inf)
+# --- The trajectories hold exactly the clonotypes counted at original depth ---
+stopifnot(identical(
+  hd_traj_summary %>% group_by(individual) %>% summarise(n = sum(n_expanded)) %>% arrange(individual) %>% pull(n),
+  hd_expanded_df %>% filter(depth == hd_depth_levels[1]) %>% group_by(individual) %>%
+    summarise(n = as.integer(sum(value))) %>% arrange(individual) %>% pull(n)
+))
+```
+
+## figure
+
+`hd_expansion.pdf`, left column (both rarefied): (a) Morisita-Horn similarity with d0, level with the top row of (c);
+(b) newly expanded clonotypes, level with the bottom row of (c). (c) trajectories of the expanded clonotypes at original
+depth, drawn with `plot_expanded_trajectories()` as the expansion waves (thinner lines, coloured by individual), one panel per
+individual with every follow-up together.
+
+```{r}
+# --- One colour per HD, RIO136 in black. Colours from the per-day palette of the newly emerging clonotypes (setup/functions-long-tracking.R)
+# --- so the panels match it, avoiding the large slices of their pie (d14, d42), where colour means "emerging on":
+# --- d154 teal, extra lavender, d84 yellow, d166 olive, d182 brown (only d84 and d166 are small slices). Checked
+# --- for colour-vision deficiency and normal vision on every pair; lines that cross in (a) get the most distinct hues ---
+hd_colors <- c(hd106 = "#F4B43F", hd159 = "#2DB7B5", hd196 = "#8C6D62", hd197 = "#8E9A3A", hd199 = "#A06CD5")
+stopifnot(setequal(names(hd_colors), hd_ids))
+hd_individual_colors <- c(hd_colors, setNames("black", hd_patient))
+# --- Left column: one line per individual, drawn in hd_individual_levels order so RIO136 is on top; d0 has a value
+# --- fixed by definition (the reference), joined to the first follow-up by a dashed segment ---
+reference_panel <- function(df, ref_value, y_lab, title, x_lab = NULL, y_limits = NULL, y_breaks = waiver(),
+                            legend = FALSE) {
+  df <- df %>%
+    mutate(individual = factor(individual, levels = hd_individual_levels)) %>%
+    arrange(individual, day)
+  first <- df %>%
+    group_by(individual) %>%
+    slice_min(day, n = 1) %>%
+    ungroup()
+  ggplot(df, aes(x = day, y = value, group = individual, colour = individual)) +
+    geom_segment(data = first, aes(x = 0, y = ref_value, xend = day, yend = value),
+                 linetype = "dashed", linewidth = 0.3) +
+    geom_errorbar(aes(ymin = lo, ymax = hi), width = 4, linewidth = 0.25) +
+    geom_line(linewidth = 0.3) +
+    geom_point(size = 0.8) +
+    scale_colour_manual(values = hd_individual_colors, breaks = hd_individual_levels) +
+    scale_x_continuous(limits = c(0, 175), breaks = c(0, 50, 100, 150)) +
+    scale_y_continuous(limits = y_limits, breaks = y_breaks) +
+    labs(x = x_lab, y = y_lab, title = title, colour = NULL) +
+    guides(colour = guide_legend(nrow = 2, byrow = TRUE)) +
+    tcr_theme_trajectory() +
+    # --- No fixed aspect ratio: the layout sets the panel sizes, so the axes line up ---
+    theme(aspect.ratio = NULL,
+          legend.position = if (legend) "inside" else "none",
+          legend.position.inside = c(0.98, 0.02),
+          legend.justification = c(1, 0),
+          legend.text = element_text(size = 7),
+          legend.key.size = grid::unit(0.35, "cm"))
+}
+hd_per_templates <- paste0("per ", format(hd_rarefy_depth, big.mark = ","), " templates")
+p_hd_similarity <- reference_panel(hd_similarity_df,
+                                   ref_value = 1,
+                                   y_lab = "Morisita-Horn similarity\nwith d0",
+                                   title = "Repertoire similarity with d0",
+                                   y_limits = c(0, 1),
+                                   y_breaks = seq(0, 1, 0.25),
+                                   # --- Legend in the empty bottom of (a): every value is > 0.3 ---
+                                   legend = TRUE)
+p_hd_counts <- reference_panel(hd_expanded_df %>% filter(depth == hd_depth_levels[2]),
+                               ref_value = 0,
+                               y_lab = paste0("Newly expanded CDR3β clonotypes\n", hd_per_templates),
+                               title = "Newly expanded clonotypes",
+                               x_lab = "Days from first sample",
+                               y_limits = c(0, NA))
+stopifnot(min(hd_similarity_df$lo) > 0.3)
+# --- (c) One expansion-wave panel per individual; without target_time the function keeps every follow-up ---
+hd_all_days <- tcr_timepoint_days(hd_depth$timepoint)
+hd_traj_plots <- lapply(seq_along(hd_individual_levels), function(k) {
+  i <- hd_individual_levels[k]
+  sel <- expanded_selection(hd_samples_orig[[i]])
+  p <- plot_expanded_trajectories(hd_samples_orig[[i]],
+                                  target_time = tcr_timepoint_levels(hd_samples_orig[[i]])[2],
+                                  expanded_data = dplyr::select(sel, -target_time),
+                                  top_n = NULL,
+                                  floor_y = floor_y,
+                                  clonotype_by = "aminoAcid") +
+    labs(title = paste0(i, " | n = ", n_distinct(sel$clone_id))) +
+    # --- Same x range in every panel (hd197 has no d167); breaks stay at the samples, as in the expansion waves ---
+    scale_x_continuous(breaks = tcr_timepoint_days(names(hd_samples_orig[[i]])), limits = c(0, max(hd_all_days))) +
+    theme(aspect.ratio = NULL)
+  # --- Thinner trajectory lines in the colour of the individual (as in (a) and (b)): the function draws them in black
+  # --- in its only GeomLine layer ---
+  is_line <- vapply(p$layers, function(l) inherits(l$geom, "GeomLine"), logical(1))
+  stopifnot(sum(is_line) == 1)
+  line_layer <- p$layers[[which(is_line)]]
+  line_layer$aes_params$linewidth <- hd_traj_linewidth
+  line_layer$aes_params$colour <- hd_individual_colors[[i]]
+  # --- y title only on the first column of (c) ---
+  if (k %% 3 != 1) p <- p + theme(axis.title.y = element_blank())
+  # --- x title on the bottom row, as in (b): same height below the panels, so the x axes line up ---
+  if (k > 3) p <- p + labs(x = "Days from first sample")
+  p
+})
+# --- Letters are the plots in list order: A = (a), B-G = (c), H = (b) ---
+hd_layout <- "
+ABCD
+HEFG
+"
+plots_list[["hd_expansion"]] <- wrap_plots(c(list(p_hd_similarity), hd_traj_plots, list(p_hd_counts)),
+                                           design = hd_layout,
+                                           widths = c(1.25, 1, 1, 1)) +
+  plot_annotation(tag_levels = list(c("a", "c", rep("", length(hd_traj_plots) - 1), "b")))
+print(plots_list[["hd_expansion"]])
+```
+
+## figure legend
+
+**Healthy donors do not show waves of newly expanded TCRβ clonotypes.** Peripheral blood TCRβ repertoires of five
+healthy donors (one colour each) sampled at days 0, 46, 131 and 167 (hd197 without day 167), and of patient RIO136
+(black) at the matching days 0, 42, 140 and 166. **(a)** Morisita-Horn similarity between each sample and day 0 of the
+same individual, computed on CDR3β amino-acid clonotype frequencies (1, identical clonotype composition; 0, no shared
+clonotypes). **(b)** Number of newly expanded CDR3β clonotypes per sample: clonotypes not detected (≥ 0.001 % of
+productive templates) in any earlier sample of the same individual that reach ≥ 5 templates and ≥ 0.01 % (≥ 10-fold
+over the 0.001 % detection floor; same criterion as for the newly emerging clonotypes). In (a) and (b), every sample was randomly subsampled
+without replacement to 20,000 productive templates (just below the smallest sample) to remove differences in
+sequencing depth; points show the mean and error bars the range of 10 subsamplings. Day 0 is the reference
+(similarity 1 and no newly expanded clonotypes by definition) and is joined to the first follow-up by dashed lines.
+**(c)** Frequency over time of the newly expanded clonotypes at full sequencing depth, one panel per individual (same
+colours as in (a) and (b)); n, number of clonotypes (higher than in (b), which is subsampled). Clonotypes not detected
+or below 0.001 % at a sample are plotted at 0.001 %; dashed vertical lines mark the samples. Templates: productive TCRβ
+rearrangements estimated by the immunoSEQ assay (Adaptive Biotechnologies), approximately one per T cell.
+
+# newly emerging clonotypes
 
 Fold-change ranking of newly detected CDR3β clonotypes used to define an empirical expansion cutoff.
 
@@ -196,16 +547,11 @@ plots_list[["rank_pbl_non_neutral"]] <- plot_newly_detected_fc_rank_cutoff(
   selected_point_size = 2,
   shape_by_time = FALSE
 )
-plots_list[["rank_pbl_non_neutral_zoom"]] <- plot_non_neutral_rankplot_zoom(
-  cutoff_result = cut_fc,
-  fc_col = "fc_vs_previous_floor",
-  point_size = 3
-)
 ```
 
-# figs. 1e & S2c
+# expansion waves
 
-Plot expanded newly detected trajectories
+Plot expanded newly detected trajectories, plus one panel after d42 with the slow clonotypes (below).
 
 ```{r}
 expanded <- cut_fc$data %>% filter(selected_by_knee)
@@ -222,10 +568,73 @@ for (i in names(patient)[-1]) {
     traj_expanded_plots[[i]] <- p_i
   }
 }
-plots_list[["traj_pbl_non_neutral"]] <- wrap_plots(traj_expanded_plots, ncol = 3)
 ```
 
-# fig. S4a
+## slow clonotypes
+
+A clonotype is newly expanded only at the first timepoint where it is seen, so a clonotype absent at d0, seen at d14
+below the criterion (< 5 templates or < 0.01 %) and reaching it at d42 is in neither wave. These slow clonotypes are
+those called at d42 when d0 is the only previous sample, minus the d14 and d42 waves.
+
+```{r}
+wave_d14 <- expanded$clone_id[expanded$target_time == "d14"]
+wave_d42 <- expanded$clone_id[expanded$target_time == "d42"]
+vs_d0 <- apply_newly_detected_fc_cutoff(
+  get_newly_detected_fc_all(patient[c("d0", "d42")],
+                            floor_y = floor_y,
+                            clonotype_by = clonotype_by,
+                            min_count = min_count),
+  fc_cutoff = fc_cutoff
+)$data %>%
+  filter(selected_by_knee)
+slow <- vs_d0 %>%
+  filter(!clone_id %in% c(wave_d14, wave_d42))
+cat("Called at d42 against d0 only:", nrow(vs_d0), "= d42 wave", sum(vs_d0$clone_id %in% wave_d42),
+    "+ d14 wave", sum(vs_d0$clone_id %in% wave_d14), "+ slow", nrow(slow), "\n")
+# --- Every d42 call against d0 only is in the d42 wave unless it was seen at d14 ---
+d14_ids <- unique(patient$d14$aminoAcid)
+stopifnot(all(vs_d0$clone_id %in% wave_d42 | vs_d0$clone_id %in% d14_ids),
+          all(slow$clone_id %in% d14_ids))
+# --- One more panel after d42, as the others ---
+slow_panel <- plot_expanded_trajectories(patient,
+                                         target_time = "d42",
+                                         expanded_data = slow,
+                                         top_n = NULL,
+                                         floor_y = floor_y,
+                                         clonotype_by = clonotype_by,
+                                         skip_empty = FALSE) +
+  labs(title = paste0("Detected at d14 below threshold, expanded at d42 | n = ", nrow(slow)))
+panel_order <- append(names(traj_expanded_plots), "slow", after = match("d42", names(traj_expanded_plots)))
+traj_expanded_plots[["slow"]] <- slow_panel
+plots_list[["traj_pbl_non_neutral"]] <- wrap_plots(traj_expanded_plots[panel_order], ncol = 3)
+```
+
+d14 → d42 change of the slow clonotypes: two-sided Fisher test of the clonotype's templates over all in-frame templates
+at d14 vs d42, BH FDR. The lowest frequency that can be called is 0.01 % or 5 templates, whichever is higher, so it
+depends on depth (d14 has about half the templates of d42).
+
+```{r}
+# --- In-frame templates per sample (freq_in is over all in-frame templates) ---
+slow_templates <- vapply(patient, function(x) round(x$count[1] * 100 / x$freq_in[1]), numeric(1))
+print(slow_templates)
+print(round(pmax(min_count / slow_templates * 100, floor_y * fc_cutoff), 4))
+slow_counts <- bind_rows(patient[c("d14", "d42")], .id = "timepoint") %>%
+  filter(aminoAcid %in% slow$clone_id) %>%
+  group_by(clone_id = aminoAcid, timepoint) %>%
+  summarise(count = sum(count), .groups = "drop") %>%
+  pivot_wider(names_from = timepoint, values_from = count, names_prefix = "count_", values_fill = 0)
+slow_change <- slow_counts %>%
+  mutate(fc_d42_vs_d14 = (count_d42 / slow_templates[["d42"]]) / (count_d14 / slow_templates[["d14"]]),
+         p = mapply(function(a, b) {
+           fisher.test(matrix(c(b, slow_templates[["d42"]] - b, a, slow_templates[["d14"]] - a),
+                              nrow = 2, byrow = TRUE))$p.value
+         }, count_d14, count_d42),
+         fdr = p.adjust(p, method = "BH")) %>%
+  arrange(desc(count_d42))
+print(as.data.frame(slow_change), digits = 3, row.names = FALSE)
+```
+
+# TCR library: matching CDR3β
 
 ## annot
 
@@ -843,7 +1252,7 @@ p_pie_tcrlib_matching_cdr3b <- ggplot(pie_tcrlib_matching_cdr3b_data,
 plots_list[["pie_tcrlib_matching_cdr3b"]] <- p_pie_tcrlib_matching_cdr3b
 ```
 
-# fig. S4b
+# TCR library: selection criteria
 
 Distribution of TCR library IDs, tagged by category.
 
@@ -890,7 +1299,7 @@ p_pie_tcrlib_criteria <- ggplot(pie_tcrlib_criteria_data,
 plots_list[["pie_tcrlib_criteria"]] <- p_pie_tcrlib_criteria
 ```
 
-# fig. S4c
+# TCR library: trajectories by criterion
 
 Longitudinal trajectories of CDR3Bs matching TCR library IDs, separated by category.
 
@@ -969,7 +1378,7 @@ p_tcrlib_matching_traj_by_criteria <- ggplot(plot_data_tcrlib_matching_traj,
 plots_list[["traj_tcrlib_matching_cdr3b_by_criteria"]] <- p_tcrlib_matching_traj_by_criteria
 ```
 
-# fig. S5d
+# TCR library: trajectories by criterion, one panel each
 
 ```{r}
 tcr_lib_selection_criteria <- tcr_lib %>%
@@ -1003,7 +1412,7 @@ plots_list[["traj_tcrlib_matching_cdr3b_criteria_facet"]] <- plot_tested_tcr_tra
 )
 ```
 
-# fig. 2f,h
+# tested hits: trajectories
 
 Longitudinal trajectories of validated TCRs
 
@@ -1034,7 +1443,7 @@ plots_list[["traj_pbl_traj_tested_hits"]] <- plot_tested_tcr_trajectories(
 )
 ```
 
-# fig. 2i
+# tested hits: categories
 
 Distribution of validated IDs, tagged by category.
 
@@ -1080,7 +1489,7 @@ p_pie_tcrlib_hits <- ggplot(pie_tcrlib_hits_data,
 plots_list[["pie_tcrlib_hits"]] <- p_pie_tcrlib_hits
 ```
 
-# fig. S6a
+# extended TCR selection
 
 Selection and trajectories of extended TCR validation
 
@@ -1176,7 +1585,7 @@ plots_list[["traj_tcr_selection"]] <- ggplot(plot_data, aes(x = "selection", y =
   )
 ```
 
-# fig. S6d
+# extended TCR selection: reactivity
 
 ```{r}
 cols <- c(
@@ -1230,7 +1639,7 @@ plots_list[["traj_tcr_selection_reactivity"]] <- ggplot(plot_data, aes(x = crite
   )
 ```
 
-# fig. S6f
+# extended selection hits, one panel each
 
 ```{r}
 tcr_lib_selection <- tcr_lib %>%
@@ -1262,7 +1671,7 @@ plots_list[["traj_pbl_traj_tested_hits_facet"]] <- plot_tested_tcr_trajectories(
 )
 ```
 
-# fig. S6e
+# tumor-reactive IDs: cells in the CD3+ and CD3+ PD-1+ libraries
 
 Internal control: Are the IDs unique to CD3 and CD3+PD-1, or are they restricted to PD-1 populations?
 
@@ -1371,265 +1780,6 @@ plots_list[["bar_reactive_tcr_id_cells_cd3_pd1"]] <- ggplot(
 plots_list[["bar_reactive_tcr_id_cells_cd3_pd1"]]
 ```
 
-# tumor freq rank
-
-And annotations of tumor-reactive or autoreactive IDs.
-
-```{r}
-reactivity_colors <- c(
-  "Yes" = "red3",
-  "No" = "black",
-  "Auto-reactive" = "#E69F00",
-  "EBV" = "#3c4b99",
-  "CMV" = "seagreen3",
-  "TCR library tested" = "gray60",
-  "NA" = "gray80"
-)
-tcr_shapes <- c(
-  "ID.082" = 35,
-  "ID.746" = 6,
-  "ID.525" = 38,
-  "ID.640" = 0,
-  "ID.024" = 5
-)
-# --- Parameters ---
-patient <- "RIO136"
-biopsy_sample <- "p136-Tfrozen_TCRB_in_frame"
-autoreactive_ids <- c(
-  "ID.082",
-  "ID.525"
-)
-reactive_ids <- c(
-  "ID.746",
-  "ID.640",
-  "ID.024"
-)
-# --- Prepare selected TCR annotation ---
-tcr_annotation <- tcr_lib %>%
-  as.data.frame() %>%
-  transmute(
-    aminoAcid = stringr::str_remove(
-      stringr::str_trim(as.character(V1)),
-      "_.*$"
-    ),
-    TCR_ID = stringr::str_trim(as.character(V2)),
-    reactivity = case_when(
-      TCR_ID %in% autoreactive_ids ~ "Auto-reactive",
-      TCR_ID %in% reactive_ids ~ "Reactive",
-      TRUE ~ NA_character_
-    )
-  ) %>%
-  filter(
-    !is.na(aminoAcid),
-    aminoAcid != "",
-    !is.na(TCR_ID),
-    !is.na(reactivity)
-  ) %>%
-  group_by(
-    aminoAcid,
-    reactivity
-  ) %>%
-  summarise(
-    TCR_ID = paste(
-      unique(TCR_ID),
-      collapse = "; "
-    ),
-    .groups = "drop"
-  )
-# --- Rank biopsy clonotypes ---
-biopsy_rank <- biopsy[[patient]][[biopsy_sample]] %>%
-  mutate(
-    aminoAcid = stringr::str_trim(
-      as.character(aminoAcid)
-    )
-  ) %>%
-  filter(
-    !is.na(aminoAcid),
-    aminoAcid != "",
-    !is.na(freq_in),
-    is.finite(freq_in),
-    freq_in > 0
-  ) %>%
-  group_by(aminoAcid) %>%
-  summarise(
-    count = sum(count, na.rm = TRUE),
-    freq_in = sum(freq_in, na.rm = TRUE),
-    .groups = "drop"
-  ) %>%
-  arrange(
-    desc(freq_in),
-    desc(count)
-  ) %>%
-  mutate(
-    rank = row_number()
-  ) %>%
-  left_join(
-    tcr_annotation,
-    by = "aminoAcid"
-  )
-# --- Selected matched TCRs ---
-biopsy_rank_labeled <- biopsy_rank %>%
-  filter(
-    !is.na(TCR_ID),
-    !is.na(reactivity)
-  ) %>%
-  tidyr::separate_rows(
-    TCR_ID,
-    sep = "; "
-  ) %>%
-  mutate(
-    TCR_ID = stringr::str_trim(TCR_ID)
-  )
-# --- Check expected IDs ---
-expected_ids <- c(
-  autoreactive_ids,
-  reactive_ids
-)
-matched_ids <- biopsy_rank_labeled %>%
-  pull(TCR_ID) %>%
-  unique()
-missing_ids <- setdiff(
-  expected_ids,
-  matched_ids
-)
-if (length(missing_ids) > 0) {
-  warning(
-    "These TCR IDs were not found in the biopsy by amino-acid match: ",
-    paste(missing_ids, collapse = ", ")
-  )
-}
-# --- Plot ---
-p_biopsy_rank <- ggplot(
-  biopsy_rank,
-  aes(
-    x = rank,
-    y = freq_in
-  )
-) +
-  geom_line(
-    linewidth = 0.2,
-    color = "grey30"
-  ) +
-  geom_point(
-    size = 0.45,
-    color = "grey30"
-  ) +
-  geom_point(
-    data = biopsy_rank_labeled,
-    aes(
-      color = reactivity,
-      shape = TCR_ID
-    ),
-    size = 2.5,
-    stroke = 0.6
-  ) +
-  ggrepel::geom_text_repel(
-    data = biopsy_rank_labeled,
-    aes(
-      label = TCR_ID,
-      color = reactivity
-    ),
-    size = 2.6,
-    box.padding = 0.35,
-    point.padding = 0.2,
-    min.segment.length = 0,
-    segment.linewidth = 0.2,
-    max.overlaps = Inf,
-    seed = 1,
-    show.legend = FALSE
-  ) +
-  scale_color_manual(
-    values = c(
-      "Auto-reactive" = unname(
-        reactivity_colors["Auto-reactive"]
-      ),
-      "Reactive" = unname(
-        reactivity_colors["Yes"]
-      )
-    ),
-    breaks = c(
-      "Auto-reactive",
-      "Reactive"
-    ),
-    name = NULL
-  ) +
-  scale_shape_manual(
-    values = tcr_shapes,
-    breaks = names(tcr_shapes),
-    name = "TCR.ID"
-  ) +
-  scale_y_log10() +
-  scale_x_continuous(
-    labels = scales::comma,
-    expand = expansion(
-      mult = c(0.02, 0.12)
-    )
-  ) +
-  labs(
-    x = "Amino-acid clonotype rank",
-    y = "Clonotype frequency (%)"
-  ) +
-  coord_cartesian(
-    clip = "off"
-  ) +
-  guides(
-    color = guide_legend(
-      order = 1,
-      override.aes = list(
-        shape = 16,
-        size = 2.5
-      )
-    ),
-    shape = guide_legend(
-      order = 2,
-      override.aes = list(
-        color = "black",
-        size = 2.5
-      )
-    )
-  ) +
-  theme_classic() +
-  theme(
-    axis.title = element_text(
-      size = 10,
-      color = "black"
-    ),
-    axis.text = element_text(
-      size = 8,
-      color = "black"
-    ),
-    axis.line = element_line(
-      linewidth = 0.25,
-      color = "black"
-    ),
-    axis.ticks = element_line(
-      linewidth = 0.15,
-      color = "black"
-    ),
-    axis.ticks.length = grid::unit(
-      1.5,
-      "pt"
-    ),
-    legend.title = element_text(
-      size = 9,
-      color = "black"
-    ),
-    legend.text = element_text(
-      size = 8,
-      color = "black"
-    ),
-    plot.margin = margin(
-      5,
-      35,
-      5,
-      5
-    ),
-    aspect.ratio = 1
-  )
-plots_list[["biopsy_rank"]] <- p_biopsy_rank
-print(plots_list[["biopsy_rank"]])
-```
-
 # viral trajectories
 
 Trajectories of the clonotypes with a known viral specificity in VDJdb, one panel per pathogen.
@@ -1689,28 +1839,35 @@ viral_data <- bulk_long %>%
   ) %>%
   mutate(freq_in = pmax(freq_in, viral_floor))
 print(viral_data %>% distinct(nucleotide, pathology) %>% dplyr::count(pathology))
-plots_list[["viral_trajectories"]] <- ggplot(viral_data, aes(x = day, y = freq_in, group = nucleotide)) +
-  geom_vline(xintercept = all_days, linetype = "dashed", linewidth = 0.25, colour = "grey85") +
-  geom_line(linewidth = 0.25, alpha = 0.75, colour = "black") +
-  tcr_y_scale_log(floor_y = viral_floor) +
-  scale_x_continuous(breaks = all_days) +
-  facet_wrap(~ pathology, ncol = 1) +
-  labs(
-    x = NULL,
-    y = "Frequency of unique\nCDR3β seq (%)",
-    title = "CDR3β trajectories with a viral specificity in VDJdb"
-  ) +
-  tcr_theme_trajectory() +
-  theme(strip.background = element_blank(), strip.text = element_text(size = 9, colour = "black"))
+# --- One panel per pathogen in the format of the expansion waves (plot_expanded_trajectories()): same geoms, scale,
+# --- theme and panel size, title with n; trajectories are unique nucleotide sequences (V/J included) ---
+viral_panel <- function(df, pathogen) {
+  ggplot(df, aes(x = day, y = freq_in, group = nucleotide)) +
+    geom_vline(xintercept = all_days, linetype = "dashed", linewidth = 0.25, colour = "grey85") +
+    geom_line(linewidth = 0.25, alpha = 1, colour = "black") +
+    tcr_y_scale_log(floor_y = viral_floor) +
+    scale_x_continuous(breaks = all_days) +
+    labs(
+      x = NULL,
+      y = paste0("Frequency of unique\nCDR3β ", tcr_clonotype_label("nucleotide"), " seq (%)"),
+      title = paste0(pathogen, "-specific CDR3β ", tcr_clonotype_label("nucleotide"), " trajectories (VDJdb) | n = ",
+                     n_distinct(df$nucleotide))
+    ) +
+    tcr_theme_trajectory()
+}
+viral_panels <- lapply(split(viral_data, viral_data$pathology), function(df) viral_panel(df, df$pathology[1]))
+plots_list[["viral_trajectories"]] <- wrap_plots(viral_panels, ncol = 3)
 print(plots_list[["viral_trajectories"]])
 ```
 
 # repertoire similarity
 
-Pairwise overlap between the repertoires of every pair of timepoints (Jaccard index on unique CDR3\u03b2
+Repertoire similarity: pairwise overlap between the repertoires of every pair of timepoints (Jaccard index on unique CDR3\u03b2
 AA clonotypes: shared / total). Only this patient; the diagonal is left empty.
 
 ```{r, warning=FALSE}
+# --- `patient` holds the PBL list since the newly emerging clonotypes: the patient name again ---
+patient <- "RIO136"
 clonotypes_by_time <- lapply(pbl$RIO136, function(x) unique(x$aminoAcid))
 names(clonotypes_by_time) <- paste0(patient, "_", names(clonotypes_by_time))
 pairs <- expand.grid(
@@ -1738,7 +1895,7 @@ plots_list[["repertoire_similarity"]] <- ggplot(pairs, aes(x = a, y = b, fill = 
     aspect.ratio = 1
   )
 print(plots_list[["repertoire_similarity"]])
-# --- PBL/tumor overlap of this patient (Venn of figs. 1b,c) ---
+# --- PBL/tumor overlap of this patient (Venn of the PBL-TIL overlap) ---
 plots_list[["pbl_tumor_venn"]] <- pbl_tumor_overlap$p_venn
 ```
 
@@ -1814,6 +1971,8 @@ pdf_size <- function(p, margin = 1.2, max_in = 40) {
     min(panel * ar * n_row + margin, max_in)
   )
 }
+# --- Width and height (in) of figures laid out by hand, used instead of pdf_size() ---
+fixed_sizes <- list(hd_expansion = c(11, 4.6))
 dir.create(
   plots_dir,
   recursive = TRUE,
@@ -1828,13 +1987,13 @@ for (i in names(plots_list)) {
     message("Skipping '", i, "': plot is NULL")
     next
   }
-  size_i <- pdf_size(plots_list[[i]])
+  size_i <- if (i %in% names(fixed_sizes)) fixed_sizes[[i]] else pdf_size(plots_list[[i]])
   tryCatch(
     {
       ggsave(
         filename = out,
         plot = plots_list[[i]],
-        device = grDevices::cairo_pdf,
+        device = grDevices::cairo_pdf, family = plot_font,
         width = size_i[1],
         height = size_i[2],
         units = "in",

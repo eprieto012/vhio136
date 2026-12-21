@@ -14,6 +14,11 @@
 # Cell Ranger containers (rebuilt from Docker Hub by digest, see README; not redistributable)
 *.sif
 
+# Panel -> file -> script map of the paper figures (the rest of results/ is not tracked)
+!/results/
+/results/*
+!/results/figure-map.tsv
+
 # Reference tables and flow exports (input data in data/ is not tracked); the bowtie2 index is rebuilt by run-hits.sh
 !/resources/
 /resources/tcr-library/bowtie2_indices/

@@ -1,0 +1,792 @@
+---
+title: "script-expanding-phenotype"
+author: "Endika Prieto <endikaprieto@vhio.net>"
+date: "2026-12-10"
+output: html_document
+---
+
+Single-cell description of the peripheral CDR3β clonotypes that expand after treatment, in the four bulk
+groups of the expansion waves (`scripts/long-tracking/script-bulk-tcrb.Rmd`, which is not modified; its functions are only
+called):
+
+- `d14`: newly expanded at d14 (n = 53);
+- `d42`: newly expanded at d42 (n = 146);
+- `late`: detected at d14 below the threshold, expanded at d42 (n = 47, the slow panel);
+- `d140`: newly expanded at d140 (n = 6).
+
+Figures (`results/long-tracking/expanding-phenotype/figures/`):
+
+- `lineage_barplot.pdf`: CD4+ and CD8+ share of the cells and of the TCR clonotypes of each group;
+- `tcell_state_umap.pdf`: UMAPs of every CD4+ and CD8+ T cell, coloured by T-cell state;
+- `tcell_state_barplot.pdf`: T-cell state of the cells of each group and of the non-expanding cells, per lineage;
+- `volcano_by_group.pdf`: genes that set the cells of each group apart from the non-expanding cells of the same
+  lineage;
+- `wave_genes_dotplot.pdf`: genes that define each wave;
+- `signature_scores.pdf`: published signature scores (UCell) of each group minus the non-expanding cells;
+- `signatures_waves_shared_fraction.pdf` and `signatures_waves_upset.pdf`: genes shared by the CD8+ waves (without
+  their tumor-reactive cells) and the iTAG tumor-reactive signatures of m04 (section "tumor-reactive signatures vs
+  waves").
+
+Tables (`tables/`), the data behind the figures: `bulk_groups_cdr3b.tsv` (CDR3β of each group),
+`lineage_cells_clonotypes.tsv` and `lineage_clonotypes.tsv` (lineage barplot), `phenotype_cells.tsv` (state barplot),
+`deg_wilcoxon.tsv` (volcanoes; `*_capped` and `robust` columns), `wave_genes_dotplot.tsv` (dotplot),
+`signature_scores.tsv`, `deg_wilcoxon_waves_no_tumor_reactive.tsv`, `signatures_waves_shared_fraction.tsv` and
+`signatures_waves_upset.tsv` (every signature-wave pair, with its genes).
+
+Run after m04 (`DEG-signatures/vhio136/cd8_int_nn/markers/itag_signatures.rds`) and m06.
+
+Cells and groups:
+
+- Objects `cd4_int.rds` and `cd8_int.rds` of m02 (every CD4+ and CD8+ T cell; lineage from `celltype`). They are
+  only read, never saved.
+- T-cell state (UMAP coordinates of m02 from `m06-tcell-state-annotation.Rmd`):
+  - CD4+: SingleR with the Monaco immune reference (sorted blood populations), restricted to the CD4 populations
+    (naive, Tfh, Th1, Th1/Th17, Th17, Th2, Treg, TEMRA; `m06-tcell-state-annotation.Rmd`). The ProjecTILs CD4
+    reference was built from TILs, has no central or effector memory state and puts most blood memory CD4+ cells in
+    `CD4.NaiveLike`.
+  - CD8+: ProjecTILs `functional.cluster` of m02.
+  - Checks of both annotations (Monaco for CD8+, Azimuth PBMC for both): `m06-tcell-state-annotation.Rmd`.
+- A cell belongs to a group when any of its TRB CDR3s is one of the group's CDR3β clonotypes (amino-acid match only:
+  the bulk clonotype carries no V/J).
+- Expanding cells are taken from the single-cell timepoint of the expansion onwards (d14: post1, post2, post6; d42 and
+  late: post2, post6; d140: post6). Cells of these clonotypes at earlier timepoints (the bulk misses them, single-cell
+  sometimes finds them, especially in the PD1-sorted libraries) are left out of the barplot and the comparisons (the
+  UMAPs show every cell of the objects).
+- Non-expanding: cells with a TRB at post1, post2 or post6 whose CDR3β is in no bulk expansion call (any timepoint)
+  and not in the late group.
+- Bulk (unsorted) and PD1-sorted libraries are pooled.
+
+Differential expression: Wilcoxon test (Seurat `FindMarkers`, presto), RNA assay, log-normalized, TCR V(D)J/C and
+ribosomal genes excluded (`excluded_signature_genes()`), genes in >= 10 % of the cells of either group, Bonferroni
+adjusted P. Significant: adjusted P < 0.05 and |log2 FC| > 0.5. Comparisons per lineage: each group with >= 20 cells
+vs non-expanding (volcanoes, gene dotplot), and all expanding groups together vs non-expanding (only for the
+non-expanding genes of the dotplot). As cells of one clonotype are not independent, every comparison is repeated with
+at most 10 expanding cells per clonotype (random, seed 1) and a gene is robust when it is significant in both, with
+the same sign.
+
+```
+cd /mnt/bioinfnas/immuno/eprieto/analyses/vhio136
+scripts/run-rmd.sh -J expanding_pheno scripts/long-tracking/script-expanding-phenotype.Rmd
+```
+
+# setup
+
+```{r setup, message=FALSE, warning=FALSE}
+setup_dir <- normalizePath("../setup", mustWork = TRUE)
+source(file.path(setup_dir, "setup.R"))
+out_dir <- file.path(project_dir, "results", "long-tracking", "expanding-phenotype")
+fig_dir <- file.path(out_dir, "figures")
+tab_dir <- file.path(out_dir, "tables")
+for (d in c(fig_dir, tab_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+int_dir <- file.path(datapath, "integrated", "seurat")
+time_points <- c("pre", "post1", "post2", "post6")
+post_times <- c("post1", "post2", "post6")
+group_levels <- c("d14", "d42", "late", "d140")
+# --- Display order in the figures: reference first, then by expansion (group_levels also sets the group of a cell
+#     matching two groups, so it is not reordered) ---
+display_groups <- c("d14", "late", "d42", "d140")
+group_first_time <- c(d14 = "post1", d42 = "post2", late = "post2", d140 = "post6")
+ref_group <- "Non-expanding"
+group_labels <- c(d14 = "Expanded\nd14", d42 = "Expanded\nd42", late = "Detected d14,\nexpanded d42",
+                  d140 = "Expanded\nd140", "Non-expanding" = "Non-\nexpanding")
+# --- Expansion days as in the S2 palette (late: teal, checked for colour-vision deficiency against the others) ---
+group_colors <- c(d14 = "#668CF6", d42 = "#EC6A2D", late = "#2DB7B5", d140 = "#CC3B7B", "Non-expanding" = "grey70")
+lineage_colors <- c(CD4 = "#3C5488", CD8 = "#E64B35")
+min_cells_deg <- 20
+min_pct <- 0.1
+padj_cutoff <- 0.05
+lfc_cutoff <- 0.5
+max_cells_per_clone <- 10
+annotation_file <- file.path(project_dir, "results", "single-cell", "integrated", "tcell-state-annotation", "tables",
+                             "cell_annotation.tsv.gz")
+# --- T-cell states: CD4 SingleR/Monaco label.fine (restricted to CD4 populations), short names; CD8 ProjecTILs
+#     functional.cluster without the "CD8." prefix ---
+monaco_cd4 <- c("Naive CD4 T cells" = "Naive", "Follicular helper T cells" = "Tfh", "Th1 cells" = "Th1",
+                "Th1/Th17 cells" = "Th1/Th17", "Th17 cells" = "Th17", "Th2 cells" = "Th2",
+                "T regulatory cells" = "Treg", "Terminal effector CD4 T cells" = "TEMRA")
+# --- Palettes, naive the same light grey in both (background of the UMAPs). CD4 cool (blue/teal/green/purple);
+#     CD8 warm, each colour with the lightness and chroma of a CD4 one (OKLCH) so the two families match: sand,
+#     terracotta, wine, dark brown, orchid. Dataviz validator over all pairs, grey included: CD4 worst pair dE 15.2
+#     normal vision / 10.7 protan-deutan; CD8 16.4 / 14.2; every CD8 colour >= 12.7 from every CD4 colour.
+#     TPEX has no cells in these data ---
+state_palette <- list(
+  CD4 = c(Naive = "#E5E5E5", Tfh = "#7FB5EA", Th1 = "#3E86D1", "Th1/Th17" = "#0E5E57", Th17 = "#4C9A43",
+          Th2 = "#8CC97E", Treg = "#6A4C9C", TEMRA = "#1C2A4A"),
+  CD8 = c(NaiveLike = "#E5E5E5", CM = "#F0AB55", EM = "#CD632D", TEMRA = "#813450", TEX = "#492107", MAIT = "#D37DB8")
+)
+state_levels <- lapply(state_palette, names)
+naive_state <- c(CD4 = "Naive", CD8 = "NaiveLike")
+# --- One-line group labels for strips and titles ---
+flat_label <- function(x) gsub("\n", " ", sub("-\n", "-", x))
+```
+
+# bulk groups
+
+Same functions and parameters as the expansion waves of `script-bulk-tcrb.Rmd`; `functions-long-tracking.R` in its own environment so it does not
+mask the single-cell functions.
+
+```{r, warning=FALSE}
+lt_env <- new.env()
+sys.source(file.path(setup_dir, "functions-long-tracking.R"), envir = lt_env)
+lt_env$load_data(samples = "blood",
+                 datapath.pbl = file.path(project_dir, "data", "bulk-tcrb"),
+                 output.list.name = "pbl",
+                 technology = "adaptive",
+                 min_freq = 1e-3)
+call_expanded <- function(x) {
+  lt_env$apply_newly_detected_fc_cutoff(
+    lt_env$get_newly_detected_fc_all(x, floor_y = 1e-3, clonotype_by = "aminoAcid", min_count = 5),
+    fc_cutoff = 10
+  )$data %>%
+    filter(selected_by_knee)
+}
+expanded <- call_expanded(pbl$blood)
+vs_d0 <- call_expanded(pbl$blood[c("d0", "d42")])
+groups <- list(
+  d14 = expanded$clone_id[expanded$target_time == "d14"],
+  d42 = expanded$clone_id[expanded$target_time == "d42"],
+  late = setdiff(vs_d0$clone_id, expanded$clone_id[expanded$target_time %in% c("d14", "d42")]),
+  d140 = expanded$clone_id[expanded$target_time == "d140"]
+)
+print(lengths(groups))
+stopifnot(identical(unname(lengths(groups)), c(53L, 146L, 47L, 6L)),
+          !anyDuplicated(unlist(groups)))
+# --- Every bulk expansion call (any timepoint) and the late group: not "non-expanding" ---
+any_expanding <- union(expanded$clone_id, groups$late)
+bulk_groups <- bind_rows(lapply(group_levels, function(g) tibble(group = g, CDR3B = groups[[g]])))
+fwrite(bulk_groups, file.path(tab_dir, "bulk_groups_cdr3b.tsv"), sep = "\t")
+rm(lt_env, pbl, pbl_fc, min_freq)
+```
+
+# single-cell data
+
+```{r, warning=FALSE}
+load_lineage <- function(file, lineage) {
+  obj <- readRDS(file.path(int_dir, file))
+  DefaultAssay(obj) <- "RNA"
+  for (a in setdiff(Assays(obj), "RNA")) obj[[a]] <- NULL
+  if (length(Layers(obj[["RNA"]], search = "counts")) > 1) obj <- JoinLayers(obj, assay = "RNA")
+  obj <- NormalizeData(obj, assay = "RNA", verbose = FALSE)
+  obj$lineage <- lineage
+  obj
+}
+objs <- list(CD4 = load_lineage("cd4_int.rds", "CD4"), CD8 = load_lineage("cd8_int.rds", "CD8"))
+# --- TRB CDR3s of each cell (TCRb holds "CDR3_V_J" per TRB chain, ';'-separated) ---
+cell_trb <- function(x) {
+  strsplit(ifelse(is.na(x), "", as.character(x)), ";", fixed = TRUE) %>%
+    lapply(function(v) setdiff(sub("_.*", "", trimws(v)), ""))
+}
+annotate_cells <- function(obj) {
+  md <- obj@meta.data
+  trb <- cell_trb(md$TCRb)
+  hits <- 1 * sapply(group_levels, function(g) vapply(trb, function(x) any(x %in% groups[[g]]), logical(1)))
+  n_hits <- rowSums(hits)
+  clone <- vapply(seq_along(trb), function(i) {
+    m <- intersect(trb[[i]], unlist(groups))
+    if (length(m) == 0) NA_character_ else paste(sort(m), collapse = ";")
+  }, character(1))
+  clone_group <- ifelse(n_hits == 0, NA_character_, group_levels[max.col(hits, ties.method = "first")])
+  first_ok <- !is.na(clone_group) &
+    match(as.character(md$time), time_points) >= match(group_first_time[clone_group], time_points)
+  other_wave <- vapply(trb, function(x) any(x %in% any_expanding), logical(1)) & n_hits == 0
+  has_trb <- lengths(trb) > 0
+  status <- case_when(
+    !is.na(clone_group) & first_ok ~ clone_group,
+    !is.na(clone_group) ~ "Before expansion",
+    other_wave ~ "Other expansion",
+    has_trb & md$time %in% post_times ~ ref_group,
+    TRUE ~ NA_character_
+  )
+  obj$n_group_hits <- n_hits
+  obj$clone_group <- clone_group
+  obj$expanding_clone <- clone
+  obj$cdr3b_key <- vapply(trb, function(x) paste(sort(x), collapse = ";"), character(1))
+  obj$status <- status
+  obj
+}
+objs <- lapply(objs, annotate_cells)
+for (l in names(objs)) {
+  cat("\n==", l, "\n")
+  cat("Cells matching two groups:", sum(objs[[l]]$n_group_hits > 1), "\n")
+  print(table(objs[[l]]$status, objs[[l]]$time, useNA = "ifany"))
+}
+meta <- bind_rows(lapply(objs, function(o) {
+  o@meta.data %>%
+    rownames_to_column("cell") %>%
+    dplyr::select(cell, lineage, time, functional.cluster, status, expanding_clone, cdr3b_key, ends_with("_UCell"))
+}))
+annot <- fread(annotation_file) %>% dplyr::select(cell, lineage, umap_1, umap_2, monaco, monaco_pruned)
+stopifnot(!anyDuplicated(annot$cell), nrow(annot) == nrow(meta))
+meta <- meta %>%
+  left_join(annot, by = c("cell", "lineage")) %>%
+  mutate(state = ifelse(lineage == "CD4", unname(monaco_cd4[monaco]), sub("^CD8\\.", "", functional.cluster)))
+stopifnot(!anyNA(meta$state), !anyNA(meta$umap_1),
+          all(mapply(function(s, l) s %in% state_levels[[l]], meta$state, meta$lineage)))
+state_levels$CD8 <- intersect(state_levels$CD8, unique(meta$state[meta$lineage == "CD8"]))
+print(table(meta$lineage, meta$state))
+cat("CD4 cells with a low-confidence Monaco label (SingleR pruned; kept with their best label):",
+    sum(meta$lineage == "CD4" & is.na(meta$monaco_pruned)), "\n")
+status_levels <- c(ref_group, display_groups)
+```
+
+# CD4+ or CD8+
+
+Percentage of cells (left) and of TCR clonotypes (right) per group (expanding cells from the expansion timepoint
+onwards; non-expanding: post-treatment). A clonotype is CD4, CD8 or both depending on the lineage of its cells
+(expanding: the group's CDR3β; non-expanding: the cell's CDR3β set); clonotypes with cells of both lineages are left
+out (d14 1, d42 3, late 1, non-expanding 126). Labels: number of cells or clonotypes.
+
+```{r}
+main_cells <- meta %>%
+  filter(status %in% status_levels) %>%
+  mutate(status = factor(status, levels = status_levels))
+# --- Clonotype level ---
+clone_lineage <- main_cells %>%
+  filter(status != ref_group) %>%
+  tidyr::separate_rows(expanding_clone, sep = ";") %>%
+  # --- Only the CDR3s of the cell's own group ---
+  filter(mapply(function(cl, s) cl %in% groups[[as.character(s)]], expanding_clone, status)) %>%
+  group_by(status, expanding_clone) %>%
+  summarise(n_cd4 = sum(lineage == "CD4"), n_cd8 = sum(lineage == "CD8"), .groups = "drop") %>%
+  mutate(clone_lineage = case_when(n_cd4 > 0 & n_cd8 > 0 ~ "Both", n_cd4 > 0 ~ "CD4", TRUE ~ "CD8"))
+print(clone_lineage %>% dplyr::count(status, clone_lineage) %>% pivot_wider(names_from = clone_lineage, values_from = n, values_fill = 0))
+fwrite(clone_lineage, file.path(tab_dir, "lineage_clonotypes.tsv"), sep = "\t")
+clone_lineage_ref <- main_cells %>%
+  filter(status == ref_group) %>%
+  group_by(status, cdr3b_key) %>%
+  summarise(n_cd4 = sum(lineage == "CD4"), n_cd8 = sum(lineage == "CD8"), .groups = "drop") %>%
+  mutate(clone_lineage = case_when(n_cd4 > 0 & n_cd8 > 0 ~ "Both", n_cd4 > 0 ~ "CD4", TRUE ~ "CD8"))
+# --- Cells and clonotypes in one table: left and right facets. Clonotypes with CD4 and CD8 cells (ambiguous: same
+#     CDR3β, matching by amino acid only) are left out of the clonotype counts ---
+lineage_levels <- c("CD4", "CD8")
+clone_lineage_all <- bind_rows(clone_lineage, clone_lineage_ref)
+cat("Clonotypes with CD4 and CD8 cells, left out:\n")
+print(clone_lineage_all %>% filter(clone_lineage == "Both") %>% dplyr::count(status))
+lineage_counts <- bind_rows(
+  main_cells %>% dplyr::count(status, lineage) %>% mutate(level = "Cells"),
+  clone_lineage_all %>% filter(clone_lineage != "Both") %>% dplyr::count(status, lineage = clone_lineage) %>%
+    mutate(level = "TCR clonotypes")
+) %>%
+  group_by(level, status) %>%
+  mutate(total = sum(n), pct = 100 * n / total) %>%
+  ungroup() %>%
+  mutate(lineage = factor(lineage, levels = lineage_levels),
+         level = factor(level, levels = c("Cells", "TCR clonotypes")),
+         status = factor(as.character(status), levels = status_levels))
+lineage_labels <- lineage_counts %>% distinct(level, status, total)
+print(lineage_counts %>% arrange(level, status, lineage), n = Inf)
+fwrite(lineage_counts, file.path(tab_dir, "lineage_cells_clonotypes.tsv"), sep = "\t")
+p_lineage <- ggplot(lineage_counts, aes(x = status, y = pct, fill = lineage)) +
+  geom_col(width = 0.75, colour = "white", linewidth = 0.3) +
+  geom_text(data = lineage_labels, aes(x = status, y = 103, label = scales::comma(total)), inherit.aes = FALSE,
+            size = 2.3, vjust = 0) +
+  facet_wrap(~ level, nrow = 1) +
+  scale_fill_manual(values = lineage_colors, breaks = lineage_levels, name = NULL) +
+  scale_x_discrete(labels = group_labels) +
+  scale_y_continuous(limits = c(0, 110), breaks = seq(0, 100, 25), expand = expansion(mult = c(0, 0))) +
+  labs(x = NULL, y = "%", title = "Lineage") +
+  theme_classic(base_size = 8) +
+  theme(axis.text = element_text(colour = "black", size = 7),
+        axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.line = element_line(linewidth = 0.3), axis.ticks = element_line(linewidth = 0.3),
+        strip.background = element_blank(), strip.text = element_text(size = 8),
+        plot.title = element_text(size = 9, hjust = 0.5), legend.key.size = unit(0.35, "cm"),
+        aspect.ratio = 1)
+```
+
+# T-cell state
+
+Percentage of cells of each lineage in each state (CD4: SingleR/Monaco; CD8: ProjecTILs) per group (expanding cells
+from the expansion timepoint onwards; non-expanding: post-treatment), one plot and one legend per compartment.
+Labels: number of cells.
+
+```{r}
+pheno_counts <- main_cells %>%
+  dplyr::count(lineage, status, state) %>%
+  group_by(lineage, status) %>%
+  mutate(pct = 100 * n / sum(n), n_total = sum(n)) %>%
+  ungroup()
+print(pheno_counts %>% dplyr::select(lineage, status, state, n, pct) %>% arrange(lineage, status, desc(pct)), n = Inf)
+fwrite(pheno_counts, file.path(tab_dir, "phenotype_cells.tsv"), sep = "\t")
+bar_theme <- function() {
+  theme_classic(base_size = 8) +
+    theme(axis.text = element_text(colour = "black", size = 7),
+          axis.text.x = element_text(angle = 45, hjust = 1),
+          axis.line = element_line(linewidth = 0.3), axis.ticks = element_line(linewidth = 0.3),
+          strip.background = element_blank(), strip.text = element_text(size = 8),
+          plot.title = element_text(size = 9, hjust = 0.5), legend.key.size = unit(0.3, "cm"),
+          legend.title = element_text(size = 7), legend.text = element_text(size = 6.5))
+}
+# --- Stacked state barplot of one lineage, one bar per group ---
+state_bar <- function(df, l) {
+  d <- df %>% filter(lineage == l) %>% mutate(state = factor(state, levels = state_levels[[l]]))
+  lab <- d %>% distinct(status, n_total)
+  ggplot(d, aes(x = status, y = pct, fill = state)) +
+    geom_col(width = 0.75, colour = "white", linewidth = 0.2) +
+    geom_text(data = lab, aes(x = status, y = 103, label = scales::comma(n_total)), inherit.aes = FALSE, size = 2.2, vjust = 0) +
+    scale_fill_manual(values = state_palette[[l]], limits = state_levels[[l]], name = paste0(l, "+")) +
+    scale_y_continuous(limits = c(0, 112), breaks = seq(0, 100, 25), expand = expansion(mult = c(0, 0))) +
+    scale_x_discrete(labels = group_labels) +
+    labs(x = NULL, y = "Cells (%)", title = paste0(l, "+ T-cell state")) +
+    bar_theme()
+}
+p_pheno_l <- lapply(c(CD4 = "CD4", CD8 = "CD8"), function(l) state_bar(pheno_counts, l) + theme(aspect.ratio = 1))
+p_pheno <- p_pheno_l$CD4 | p_pheno_l$CD8
+```
+
+UMAPs (m02 `umap` reduction, every cell of the object, all timepoints; point size as the m03 `DimPlot`,
+pt.size 0.15, stroke 0.3, a bit smaller than DimPlot's 0.5): naive cells in grey drawn first,
+then the other states in random order (seed 1) so that no state is always on top. Vector PDF, as m03 (no rasterization).
+
+```{r}
+umap_plot <- function(l) {
+  d <- meta %>% filter(lineage == l) %>% mutate(state = factor(state, levels = state_levels[[l]]))
+  set.seed(1)
+  d <- bind_rows(d %>% filter(state == naive_state[[l]]), d %>% filter(state != naive_state[[l]]) %>% slice_sample(prop = 1))
+  ggplot(d, aes(x = umap_1, y = umap_2, colour = state)) +
+    geom_point(size = 0.15, stroke = 0.3) +
+    scale_colour_manual(values = state_palette[[l]], limits = state_levels[[l]], name = paste0(l, "+")) +
+    guides(colour = guide_legend(override.aes = list(size = 2.2))) +
+    labs(x = "UMAP 1", y = "UMAP 2", title = paste0(l, "+ T cells (n = ", format(nrow(d), big.mark = ","), ")")) +
+    theme_classic(base_size = 8) +
+    theme(axis.text = element_blank(), axis.ticks = element_blank(), axis.line = element_line(linewidth = 0.3),
+          plot.title = element_text(size = 9, hjust = 0.5), legend.key.size = unit(0.3, "cm"),
+          legend.title = element_text(size = 7), legend.text = element_text(size = 6.5), aspect.ratio = 1)
+}
+p_umap <- umap_plot("CD4") | umap_plot("CD8")
+```
+
+# differential expression
+
+```{r}
+run_wilcox <- function(obj, cells_1, cells_2, label) {
+  stopifnot(all(cells_1 %in% colnames(obj)), all(cells_2 %in% colnames(obj)), !any(cells_1 %in% cells_2))
+  sub <- subset(obj, cells = c(cells_1, cells_2))
+  de_group <- factor(ifelse(colnames(sub) %in% cells_1, "g1", "g2"), levels = c("g1", "g2"))
+  names(de_group) <- colnames(sub)
+  Idents(sub) <- de_group
+  message(label, ": ", paste(names(table(Idents(sub))), table(Idents(sub)), collapse = ", "))
+  features <- setdiff(rownames(sub[["RNA"]]), excluded_signature_genes(rownames(sub[["RNA"]])))
+  FindMarkers(sub, ident.1 = "g1", ident.2 = "g2", assay = "RNA", features = features, test.use = "wilcox",
+              logfc.threshold = 0, min.pct = min_pct, verbose = FALSE) %>%
+    rownames_to_column("gene") %>%
+    mutate(comparison = label, n_1 = length(cells_1), n_2 = length(cells_2),
+           significant = p_val_adj < padj_cutoff & abs(avg_log2FC) > lfc_cutoff) %>%
+    as_tibble()
+}
+# --- Clonotype check: expanding cells capped at max_cells_per_clone per clonotype (random, seed 1), test repeated;
+#     robust = significant in both, same sign. Large clonotypes cannot drive a robust gene on their own ---
+cap_per_clone <- function(md, cells) {
+  set.seed(1)
+  md %>% filter(cell %in% cells) %>% group_by(expanding_clone) %>%
+    slice_sample(n = max_cells_per_clone) %>% pull(cell)
+}
+run_de <- function(obj, md, cells_1, cells_2, label) {
+  capped_1 <- cap_per_clone(md, cells_1)
+  capped <- run_wilcox(obj, capped_1, cells_2, paste(label, "(capped)")) %>%
+    transmute(gene, avg_log2FC_capped = avg_log2FC, p_val_adj_capped = p_val_adj, significant_capped = significant)
+  run_wilcox(obj, cells_1, cells_2, label) %>%
+    left_join(capped, by = "gene") %>%
+    mutate(significant_capped = coalesce(significant_capped, FALSE),
+           robust = significant & significant_capped & sign(avg_log2FC) == sign(avg_log2FC_capped),
+           n_clonotypes_1 = n_distinct(md$expanding_clone[md$cell %in% cells_1]),
+           n_1_capped = length(capped_1))
+}
+de_results <- list()
+de_info <- list()
+for (l in names(objs)) {
+  md <- meta %>% filter(lineage == l)
+  ref_cells <- md$cell[md$status %in% ref_group]
+  exp_cells <- md$cell[md$status %in% group_levels]
+  stopifnot(!anyNA(md$expanding_clone[md$cell %in% exp_cells]))
+  # --- Pooled comparison: only for the non-expanding genes of the wave dotplot ---
+  de_results[[paste(l, "all", sep = "_")]] <- run_de(objs[[l]], md, exp_cells, ref_cells, paste(l, "expanding vs non-expanding"))
+  for (g in group_levels) {
+    g_cells <- md$cell[md$status %in% g]
+    de_info[[paste(l, g)]] <- tibble(lineage = l, group = g, n_cells = length(g_cells),
+                                     n_clonotypes = n_distinct(md$expanding_clone[md$cell %in% g_cells]),
+                                     tested = length(g_cells) >= min_cells_deg)
+    if (length(g_cells) >= min_cells_deg) {
+      de_results[[paste(l, g, sep = "_")]] <- run_de(objs[[l]], md, g_cells, ref_cells, paste(l, g, "vs non-expanding"))
+    }
+  }
+}
+print(bind_rows(de_info))
+de_all <- bind_rows(de_results, .id = "key")
+print(de_all %>% group_by(key) %>% summarise(n_1 = n_1[1], n_clonotypes_1 = n_clonotypes_1[1], n_1_capped = n_1_capped[1],
+                                             n_2 = n_2[1], up = sum(significant & avg_log2FC > 0),
+                                             up_robust = sum(robust & avg_log2FC > 0), down = sum(significant & avg_log2FC < 0),
+                                             down_robust = sum(robust & avg_log2FC < 0), .groups = "drop"), width = Inf)
+fwrite(de_all, file.path(tab_dir, "deg_wilcoxon.tsv"), sep = "\t")
+```
+
+# figures
+
+Volcanoes (publication style), one per lineage and group with >= 20 cells (CD4 d140 not tested: 2 cells):
+Bonferroni-adjusted P from the Wilcoxon test; dashed lines at |log2 FC| = 0.5 and
+adjusted P = 0.05. Significant genes in full colour when robust to the clonotype cap (still significant with <= 10
+cells per clonotype), pale when not; only robust genes are labelled (the most significant of each side).
+
+```{r}
+volcano_plot <- function(de, title, up_color, down_color = "grey35", n_label = 12) {
+  df <- de %>%
+    mutate(y = -log10(pmax(p_val_adj, 1e-300)),
+           side = case_when(significant & avg_log2FC > 0 ~ "up", significant & avg_log2FC < 0 ~ "down", TRUE ~ "ns"))
+  lab <- bind_rows(
+    df %>% filter(side == "up", robust) %>% arrange(p_val_adj, desc(avg_log2FC)) %>% slice_head(n = n_label),
+    df %>% filter(side == "down", robust) %>% arrange(p_val_adj, avg_log2FC) %>% slice_head(n = n_label)
+  )
+  xmax <- max(abs(df$avg_log2FC[is.finite(df$avg_log2FC)]), lfc_cutoff * 2) * 1.05
+  n_side <- function(sd) paste0(sum(df$side == sd), " (", sum(df$side == sd & df$robust), " robust)")
+  subtitle <- paste0(df$n_1[1], " cells, ", df$n_clonotypes_1[1], " clonotypes vs ", format(df$n_2[1], big.mark = ","),
+                     " cells\nup ", n_side("up"), " | down ", n_side("down"))
+  ggplot(df, aes(x = avg_log2FC, y = y)) +
+    geom_point(data = filter(df, side == "ns"), colour = "grey85", size = 0.5) +
+    geom_point(data = filter(df, side != "ns", !robust), aes(colour = side), size = 0.6, alpha = 0.3) +
+    geom_point(data = filter(df, side != "ns", robust), aes(colour = side), size = 0.8) +
+    geom_vline(xintercept = c(-lfc_cutoff, lfc_cutoff), linetype = "dashed", linewidth = 0.25, colour = "grey50") +
+    geom_hline(yintercept = -log10(padj_cutoff), linetype = "dashed", linewidth = 0.25, colour = "grey50") +
+    ggrepel::geom_text_repel(data = lab, aes(label = gene, colour = side), size = 2.3, fontface = "italic",
+                             segment.size = 0.2, segment.colour = "grey60", min.segment.length = 0,
+                             max.overlaps = Inf, box.padding = 0.25, seed = 1, show.legend = FALSE) +
+    scale_colour_manual(values = c(up = up_color, down = down_color), guide = "none") +
+    scale_x_continuous(limits = c(-xmax, xmax)) +
+    labs(x = expression(log[2]~"fold change"), y = expression(-log[10]~"adjusted"~italic(P)),
+         title = title, subtitle = subtitle) +
+    theme_classic(base_size = 8) +
+    theme(axis.text = element_text(colour = "black", size = 7),
+          axis.line = element_line(linewidth = 0.3), axis.ticks = element_line(linewidth = 0.3),
+          plot.title = element_text(size = 9, hjust = 0.5), plot.subtitle = element_text(size = 7, hjust = 0.5, colour = "grey30"),
+          aspect.ratio = 1)
+}
+p_volcano_group <- lapply(intersect(paste(rep(names(objs), each = length(display_groups)), display_groups, sep = "_"), names(de_results)), function(k) {
+  g <- sub(".*_", "", k)
+  l <- sub("_.*", "", k)
+  volcano_plot(de_results[[k]], paste0(l, "+: ", gsub("\n", " ", group_labels[[g]]), " vs non-expanding"),
+               up_color = group_colors[[g]], down_color = "grey35", n_label = 8)
+})
+```
+
+Genes that define each wave, from the volcanoes of each group vs the non-expanding cells of the lineage:
+genes robustly up in the group, expressed in >= 20 % of its cells and specific to it (specificity = log2 FC in the
+group minus the highest log2 FC of the other groups of the lineage, 0 if lower or not tested; >= 0.25), each gene in
+the group where it is most specific; the 5 most significant per group (adjusted P), at most 2 HLA genes per group (the
+class II genes move together). Unannotated genes (AC/AL/AP/FP/LINC loci, antisense, open reading frames) are left
+out. Ranking by specificity alone picked lowly expressed and unannotated genes. A group with fewer than 3 such genes is
+filled up to 3 with its robust up genes (same expression and annotation filters) not shown in another block, largest
+log2 FC first; these are also up in other groups (`specific` = FALSE in the table; the rings show where). Plus the 4
+robust genes most up in the non-expanding cells (pooled comparison of all expanding groups vs non-expanding, largest
+log2 FC). Genes in columns, groups in rows. Colour: mean log-normalized expression scaled across the rows; size: % of
+cells expressing; black ring: robust up in that group vs non-expanding.
+
+```{r}
+unannotated_gene <- function(g) grepl("^(AC|AL|AP|FP|LINC|ENSG)[0-9]|-AS[0-9]|-DT$|orf|^MT-", g)
+wave_genes <- function(l, n_wave = 5, min_wave = 3, n_ref = 4, min_spec = 0.25, max_hla = 2) {
+  keys <- intersect(paste(l, display_groups, sep = "_"), names(de_results))
+  waves <- sub("^[^_]+_", "", keys)
+  genes_all <- unique(unlist(lapply(keys, function(k) de_results[[k]]$gene)))
+  lfc <- sapply(keys, function(k) {
+    v <- setNames(de_results[[k]]$avg_log2FC, de_results[[k]]$gene)[genes_all]
+    ifelse(is.na(v), 0, v)
+  })
+  lfc <- matrix(lfc, ncol = length(keys), dimnames = list(genes_all, waves))
+  other_max <- lapply(seq_along(keys), function(i) {
+    if (length(keys) > 1) apply(lfc[, -i, drop = FALSE], 1, max) else setNames(rep(0, length(genes_all)), genes_all)
+  })
+  candidates <- function(i) {
+    de_results[[keys[i]]] %>%
+      filter(robust, avg_log2FC > 0, pct.1 >= 0.2, !unannotated_gene(gene)) %>%
+      mutate(top_in = waves[i], specificity = avg_log2FC - pmax(other_max[[i]][gene], 0))
+  }
+  up <- bind_rows(lapply(seq_along(keys), candidates)) %>%
+    filter(specificity >= min_spec) %>%
+    group_by(gene) %>% slice_max(specificity, n = 1, with_ties = FALSE) %>% ungroup() %>%
+    arrange(p_val_adj, desc(specificity)) %>%
+    group_by(top_in) %>%
+    filter(!grepl("^HLA-", gene) | cumsum(grepl("^HLA-", gene)) <= max_hla) %>%
+    slice_head(n = n_wave) %>% ungroup() %>%
+    mutate(specific = TRUE)
+  # --- Groups with fewer than min_wave genes: filled with their robust up genes not shown elsewhere, largest log2 FC ---
+  fill <- bind_rows(lapply(seq_along(keys), function(i) {
+    n_missing <- min_wave - sum(up$top_in == waves[i])
+    if (n_missing <= 0) return(NULL)
+    candidates(i) %>% filter(!gene %in% up$gene) %>%
+      arrange(desc(avg_log2FC)) %>% slice_head(n = n_missing) %>% mutate(specific = FALSE)
+  }))
+  up <- bind_rows(up, fill)
+  ref <- de_results[[paste(l, "all", sep = "_")]] %>%
+    filter(robust, avg_log2FC < 0, pct.2 >= 0.2, !gene %in% up$gene, !unannotated_gene(gene)) %>%
+    arrange(avg_log2FC) %>% slice_head(n = n_ref) %>% mutate(top_in = ref_group, specificity = NA_real_, specific = NA)
+  bind_rows(up, ref) %>%
+    mutate(top_in = factor(top_in, levels = c(display_groups, ref_group))) %>%
+    arrange(top_in, desc(specific), p_val_adj) %>%
+    dplyr::select(gene, top_in, specific, avg_log2FC, specificity, p_val_adj)
+}
+# --- Mean and % expressing per status; statuses with < min_cells_deg cells are left out (CD4 d140: 2 cells) ---
+dot_summary <- function(l, genes) {
+  md <- meta %>% filter(lineage == l, status %in% status_levels)
+  expr <- LayerData(objs[[l]], assay = "RNA", layer = "data")[genes$gene, md$cell, drop = FALSE]
+  bind_rows(lapply(status_levels, function(s) {
+    cells <- md$status == s
+    if (sum(cells) < min_cells_deg) return(NULL)
+    genes %>% mutate(lineage = l, status = s, n_cells = sum(cells),
+                     mean = Matrix::rowMeans(expr[, cells, drop = FALSE]),
+                     pct = 100 * Matrix::rowMeans(expr[, cells, drop = FALSE] > 0))
+  })) %>%
+    group_by(gene) %>%
+    mutate(z = as.numeric(scale(mean)), z = ifelse(is.na(z), 0, z)) %>%
+    ungroup()
+}
+robust_up <- bind_rows(lapply(names(objs), function(l) {
+  bind_rows(lapply(intersect(paste(l, group_levels, sep = "_"), names(de_results)), function(k) {
+    de_results[[k]] %>% filter(robust, avg_log2FC > 0) %>%
+      transmute(lineage = l, status = sub("^[^_]+_", "", k), gene, robust_up = TRUE)
+  }))
+}))
+wave_tables <- lapply(setNames(names(objs), names(objs)), wave_genes)
+for (l in names(wave_tables)) { cat("\n==", l, "\n"); print(wave_tables[[l]], n = Inf) }
+wave_data <- bind_rows(lapply(names(objs), function(l) dot_summary(l, wave_tables[[l]]))) %>%
+  left_join(robust_up, by = c("lineage", "status", "gene")) %>%
+  mutate(robust_up = coalesce(robust_up, FALSE),
+         status = factor(status, levels = rev(status_levels)))
+fwrite(wave_data, file.path(tab_dir, "wave_genes_dotplot.tsv"), sep = "\t")
+wave_strip <- c(d14 = "d14", late = "d14\u2192d42", d42 = "d42", d140 = "d140", "Non-expanding" = "Non-exp.")
+wave_plot <- function(l) {
+  df <- wave_data %>% filter(lineage == l) %>%
+    mutate(gene = factor(gene, levels = wave_tables[[l]]$gene))
+  ggplot(df, aes(x = gene, y = status)) +
+    geom_point(data = filter(df, !robust_up), aes(size = pct, fill = pmax(pmin(z, 1.5), -1.5)),
+               shape = 21, colour = "grey60", stroke = 0.2) +
+    geom_point(data = filter(df, robust_up), aes(size = pct, fill = pmax(pmin(z, 1.5), -1.5)),
+               shape = 21, colour = "black", stroke = 0.5) +
+    facet_grid(. ~ top_in, scales = "free_x", space = "free_x", labeller = labeller(top_in = wave_strip)) +
+    scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", limits = c(-1.5, 1.5),
+                         name = "Scaled\nexpression") +
+    scale_size_area(max_size = 3, limits = c(0, 100), name = "% cells") +
+    scale_y_discrete(labels = function(x) flat_label(group_labels[x])) +
+    labs(x = NULL, y = NULL, title = paste0(l, "+: genes that define each wave")) +
+    theme_classic(base_size = 8) +
+    theme(axis.text = element_text(colour = "black", size = 6.5),
+          axis.text.x = element_text(angle = 45, hjust = 1, face = "italic"),
+          axis.line = element_line(linewidth = 0.3), axis.ticks = element_line(linewidth = 0.3),
+          strip.background = element_blank(), strip.text = element_text(size = 7, face = "bold"),
+          panel.spacing.x = unit(0.25, "lines"), plot.title = element_text(size = 9, hjust = 0.5),
+          legend.key.size = unit(0.3, "cm"), legend.title = element_text(size = 7), legend.text = element_text(size = 6.5))
+}
+n_wave_genes <- sapply(wave_tables, nrow)
+p_wave <- wrap_plots(lapply(names(objs), wave_plot), nrow = 1, widths = n_wave_genes[names(objs)]) +
+  plot_layout(guides = "collect")
+```
+
+# signature scores
+
+Signature scores (UCell, computed in m02 on every cell): median score of each group minus the median of the
+non-expanding cells of the same lineage; Wilcoxon test, BH FDR over all the tests (* < 0.05, ** < 0.01, *** < 0.001).
+
+```{r}
+signature_cols <- c("Yossef_NeoTCR_PBL_UCell", "TRTPBL_UCell", "Hanada_UCell", "Lowery_prior_ICB_UCell",
+                    "Lowery_post_ICB_UCell", "Oliveira_tumor_spec_TTE_UCell", "Oliveira_tumor_spec_TAct_UCell",
+                    "Oliveira_tumor_spec_TPE_UCell", "Oliveira_tumor_spec_TProl_UCell", "Oliveira_tumor_spec_TEM_UCell",
+                    "cycling.g1_UCell", "cycling.g2_UCell")
+signature_labels <- c("Yossef NeoTCR PBL", "TRTPBL", "Hanada", "Lowery pre-ICB", "Lowery post-ICB",
+                      "Oliveira TTE", "Oliveira TAct", "Oliveira TPE", "Oliveira TProl", "Oliveira TEM",
+                      "Cycling G1/S", "Cycling G2/M")
+stopifnot(all(signature_cols %in% colnames(meta)), length(signature_labels) == length(signature_cols))
+sig_stats <- bind_rows(lapply(names(objs), function(l) {
+  md <- main_cells %>% filter(lineage == l)
+  bind_rows(lapply(group_levels, function(g) {
+    x_g <- md %>% filter(status == g)
+    if (nrow(x_g) < min_cells_deg) return(NULL)
+    x_r <- md %>% filter(status == ref_group)
+    bind_rows(lapply(signature_cols, function(s) {
+      tibble(lineage = l, group = g, signature = sub("_UCell$", "", s), n_cells = nrow(x_g),
+             diff_median = median(x_g[[s]]) - median(x_r[[s]]),
+             p = wilcox.test(x_g[[s]], x_r[[s]])$p.value)
+    }))
+  }))
+})) %>%
+  mutate(fdr = p.adjust(p, method = "BH"),
+         stars = case_when(fdr < 0.001 ~ "***", fdr < 0.01 ~ "**", fdr < 0.05 ~ "*", TRUE ~ ""),
+         group = factor(group, levels = display_groups),
+         signature = factor(signature, levels = rev(sub("_UCell$", "", signature_cols)),
+                            labels = rev(signature_labels)))
+print(sig_stats %>% arrange(lineage, signature, group), n = Inf)
+fwrite(sig_stats, file.path(tab_dir, "signature_scores.tsv"), sep = "\t")
+sig_lim <- max(abs(sig_stats$diff_median))
+p_sig <- ggplot(sig_stats, aes(x = group, y = signature, fill = diff_median)) +
+  geom_tile(colour = "white", linewidth = 0.4) +
+  geom_text(aes(label = stars), size = 2.4, vjust = 0.75) +
+  facet_grid(~ lineage, scales = "free_x") +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", limits = c(-sig_lim, sig_lim),
+                       name = "Median score\nminus non-expanding") +
+  scale_x_discrete(labels = group_labels) +
+  labs(x = NULL, y = NULL, title = "Signature scores (UCell)") +
+  theme_classic(base_size = 8) +
+  theme(axis.text = element_text(colour = "black", size = 7), axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.line = element_blank(), axis.ticks = element_blank(), strip.background = element_blank(),
+        plot.title = element_text(size = 9, hjust = 0.5), legend.key.size = unit(0.35, "cm"),
+        legend.title = element_text(size = 7), aspect.ratio = 1)
+```
+
+# tumor-reactive signatures vs waves
+
+Do the CD8+ waves and the tumor-reactive cells change the same genes? The tumor-reactive cells (`reactivity` "Yes")
+are removed from the CD8+ waves and from the reference, and the wave comparisons are redone (same test, thresholds and
+clonotype check as above), so no cell is on both sides. Their robust genes are compared with the iTAG tumor-reactive
+signatures of m04 (`itag_signatures.rds`, up and down genes). Each gene keeps its direction: it is shared only if it
+changes the same way in a signature and a wave. Full lists on both sides.
+
+- `signatures_waves_shared_fraction.pdf`: share of the DEGs of each signature that are DEGs of any wave, and of the
+  DEGs of each wave that are in any signature.
+- `signatures_waves_upset.pdf`: UpSet of the genes shared by each signature and each wave (pairs only, no three-way
+  intersections; pairs with no shared gene are not shown). A gene shared with two waves counts in both pairs, so the
+  top bars do not add up to the right bars, which are the shared genes of `signatures_waves_shared_fraction.pdf`.
+
+```{r, warning=FALSE}
+sig_file <- file.path(datapath, "DEG-signatures", "vhio136", "cd8_int_nn", "markers", "itag_signatures.rds")
+sig_days <- c(pre = "Baseline", post1 = "Day 14", post2 = "Day 42", post6 = "Day 140")
+wave_label <- c(d14 = "d14 wave", late = "d14→d42 wave", d42 = "d42 wave", d140 = "d140 wave")
+# --- CD8+ waves without the tumor-reactive cells ---
+md8 <- meta %>% filter(lineage == "CD8")
+md8$reactive <- vapply(
+  strsplit(ifelse(is.na(objs$CD8@meta.data[md8$cell, "reactivity"]), "",
+                  as.character(objs$CD8@meta.data[md8$cell, "reactivity"])), ";", fixed = TRUE),
+  function(v) "Yes" %in% trimws(v),
+  logical(1)
+)
+print(md8 %>% filter(status %in% c(ref_group, group_levels)) %>% group_by(status) %>%
+        summarise(n_cells = n(), n_tumor_reactive_removed = sum(reactive), .groups = "drop"))
+md8$status_clean <- ifelse(md8$reactive, NA_character_, md8$status)
+ref_clean <- md8$cell[md8$status_clean %in% ref_group]
+de_no_reactive <- bind_rows(lapply(setNames(display_groups, display_groups), function(g) {
+  g_cells <- md8$cell[md8$status_clean %in% g]
+  stopifnot(length(g_cells) >= min_cells_deg)
+  run_de(objs$CD8, md8, g_cells, ref_clean, paste("CD8", g, "vs non-expanding, no tumor-reactive cells"))
+}), .id = "wave")
+print(de_no_reactive %>% group_by(wave) %>%
+        summarise(n_1 = n_1[1], up_robust = sum(robust & avg_log2FC > 0), down_robust = sum(robust & avg_log2FC < 0),
+                  .groups = "drop"))
+fwrite(de_no_reactive, file.path(tab_dir, "deg_wilcoxon_waves_no_tumor_reactive.tsv"), sep = "\t")
+# --- Gene sets with their direction: signatures (m04; down genes end in "-") and robust wave genes ---
+itag <- readRDS(sig_file)
+sig_sets <- setNames(lapply(names(sig_days), function(tp) {
+  g <- itag[[paste0("iTAG_", tp)]]
+  paste(sub("-$", "", g), ifelse(grepl("-$", g), "down", "up"))
+}), paste("Tumor-reactive", sig_days))
+wave_sets <- setNames(lapply(display_groups, function(w) {
+  with(filter(de_no_reactive, wave == w, robust), paste(gene, ifelse(avg_log2FC > 0, "up", "down")))
+}), unname(wave_label[display_groups]))
+# --- Shared fraction, from both sides ---
+frac_df <- bind_rows(
+  tibble(panel = "Tumor-reactive DEGs", set = unname(sig_days), n = lengths(sig_sets),
+         shared = vapply(sig_sets, function(x) sum(x %in% unlist(wave_sets)), integer(1))),
+  tibble(panel = "Expansion-wave DEGs", set = names(wave_sets), n = lengths(wave_sets),
+         shared = vapply(wave_sets, function(x) sum(x %in% unlist(sig_sets)), integer(1)))
+) %>%
+  mutate(pct_shared = 100 * shared / n,
+         panel = factor(panel, levels = c("Tumor-reactive DEGs", "Expansion-wave DEGs")),
+         set = factor(set, levels = rev(c(unname(sig_days), names(wave_sets)))))
+print(frac_df)
+fwrite(frac_df, file.path(tab_dir, "signatures_waves_shared_fraction.tsv"), sep = "\t")
+frac_long <- frac_df %>%
+  transmute(panel, set, Shared = pct_shared, `Not shared` = 100 - pct_shared) %>%
+  pivot_longer(c(Shared, `Not shared`), names_to = "part", values_to = "pct") %>%
+  mutate(part = factor(part, levels = c("Not shared", "Shared")))
+p_shared <- ggplot(frac_long, aes(x = pct, y = set, fill = part)) +
+  geom_col(width = 0.7) +
+  geom_text(data = frac_df, aes(x = 102, y = set, label = sprintf("%.0f%% shared (%d of %d)", pct_shared, shared, n)),
+            inherit.aes = FALSE, hjust = 0, size = 2.4) +
+  facet_wrap(~panel, ncol = 1, scales = "free_y") +
+  scale_fill_manual(values = c(Shared = "grey15", `Not shared` = "grey85"), breaks = c("Shared", "Not shared"),
+                    name = NULL) +
+  scale_x_continuous(breaks = c(0, 50, 100), labels = function(x) paste0(x, "%"), expand = c(0, 0)) +
+  coord_cartesian(xlim = c(0, 100), clip = "off") +
+  labs(x = "DEGs", y = NULL, title = "DEGs shared by tumor-reactive cells\nand expansion waves (same direction)") +
+  theme_classic(base_size = 8) +
+  theme(axis.text = element_text(colour = "black", size = 7),
+        axis.line = element_line(linewidth = 0.3), axis.ticks = element_line(linewidth = 0.3),
+        plot.title = element_text(size = 9), legend.key.size = unit(0.3, "cm"), legend.text = element_text(size = 6.5),
+        legend.position = "bottom", plot.margin = margin(5, 85, 5, 5), strip.background = element_blank(),
+        strip.text = element_text(size = 8, hjust = 0, face = "bold"))
+# --- UpSet: each signature against each wave (pairs only). A gene of several pairs counts in each of them ---
+comb_bits <- function(m) strsplit(ComplexHeatmap::comb_name(m), "")
+upset_comb <- ComplexHeatmap::make_comb_mat(c(sig_sets, wave_sets), mode = "intersect")
+upset_is_sig <- ComplexHeatmap::set_name(upset_comb) %in% names(sig_sets)
+upset_comb <- upset_comb[vapply(comb_bits(upset_comb), function(b) sum(b[upset_is_sig] == "1") == 1 &&
+                                  sum(b[!upset_is_sig] == "1") == 1, logical(1)) &
+                           ComplexHeatmap::comb_size(upset_comb) > 0]
+upset_table <- bind_rows(lapply(comb_bits(upset_comb), function(b) {
+  pair <- ComplexHeatmap::set_name(upset_comb)[b == "1"]
+  genes <- intersect(sig_sets[[pair[1]]], wave_sets[[pair[2]]])
+  tibble(signature = pair[1], wave = pair[2], n_genes = length(genes), genes = paste(sort(genes), collapse = ","))
+}))
+stopifnot(upset_table$n_genes == ComplexHeatmap::comb_size(upset_comb))
+upset_table <- arrange(upset_table, desc(n_genes))
+print(dplyr::select(upset_table, -genes), n = Inf)
+fwrite(upset_table, file.path(tab_dir, "signatures_waves_upset.tsv"), sep = "\t")
+# Right bars: shared genes of each set, the numbers of the shared-fraction figure
+upset_shared <- setNames(frac_df$shared, c(names(sig_sets), names(wave_sets)))[ComplexHeatmap::set_name(upset_comb)]
+sig_colors <- setNames(unname(signature_colors[paste0("iTAG_", names(sig_days), "_UCell")]), names(sig_sets))
+upset_set_col <- c(sig_colors, setNames(group_colors[display_groups], names(wave_sets)))[ComplexHeatmap::set_name(upset_comb)]
+small_gp <- grid::gpar(fontsize = 6)
+upset_title <- "Genes shared by each tumor-reactive signature and each expansion wave (same direction)"
+ht_upset <- ComplexHeatmap::UpSet(
+  upset_comb,
+  set_order = c(names(sig_sets), names(wave_sets)),
+  comb_order = order(-ComplexHeatmap::comb_size(upset_comb)),
+  pt_size = unit(2, "mm"), lwd = 1.2,
+  row_names_gp = grid::gpar(fontsize = 7),
+  top_annotation = ComplexHeatmap::HeatmapAnnotation(
+    "Shared\ngenes" = ComplexHeatmap::anno_barplot(
+      ComplexHeatmap::comb_size(upset_comb), border = FALSE, height = unit(2.5, "cm"),
+      gp = grid::gpar(fill = "black", col = NA), add_numbers = TRUE, numbers_gp = small_gp, numbers_rot = 0,
+      axis_param = list(gp = small_gp)
+    ),
+    annotation_name_side = "left", annotation_name_rot = 0, annotation_name_gp = grid::gpar(fontsize = 7)
+  ),
+  right_annotation = ComplexHeatmap::rowAnnotation(
+    "Unique\nshared genes" = ComplexHeatmap::anno_barplot(
+      upset_shared, border = FALSE, width = unit(2.5, "cm"),
+      gp = grid::gpar(fill = upset_set_col, col = NA), add_numbers = TRUE, numbers_gp = small_gp,
+      axis_param = list(gp = small_gp)
+    ),
+    annotation_name_gp = grid::gpar(fontsize = 7)
+  ),
+  column_title = upset_title,
+  column_title_gp = grid::gpar(fontsize = 7)
+)
+upset_height <- 3.5
+upset_width <- 4.6 + 0.18 * length(ComplexHeatmap::comb_size(upset_comb))
+p_upset <- grid::grid.grabExpr(ComplexHeatmap::draw(ht_upset), width = upset_width, height = upset_height)
+```
+
+# save
+
+```{r}
+plots_list <- list(
+  lineage_barplot = p_lineage,
+  tcell_state_barplot = p_pheno,
+  tcell_state_umap = p_umap,
+  volcano_by_group = wrap_plots(p_volcano_group, ncol = 4),
+  wave_genes_dotplot = p_wave,
+  signature_scores = p_sig,
+  signatures_waves_shared_fraction = p_shared,
+  signatures_waves_upset = p_upset
+)
+plot_sizes <- list(
+  lineage_barplot = c(5.4, 3.2),
+  tcell_state_barplot = c(6.6, 3.2),
+  tcell_state_umap = c(6.6, 3.2),
+  volcano_by_group = c(15, 4.2 * ceiling(length(p_volcano_group) / 4)),
+  wave_genes_dotplot = c(0.2 * sum(n_wave_genes) + 3.2, 2.3),
+  signature_scores = c(6.8, 3.6),
+  signatures_waves_shared_fraction = c(5, 3.6),
+  signatures_waves_upset = c(upset_width, upset_height)
+)
+for (i in names(plots_list)) {
+  out <- file.path(fig_dir, paste0(i, ".pdf"))
+  ggsave(out, plots_list[[i]], device = grDevices::cairo_pdf, family = plot_font, width = plot_sizes[[i]][1],
+         height = plot_sizes[[i]][2], units = "in", limitsize = FALSE)
+  message("Saved: ", out)
+}
+```

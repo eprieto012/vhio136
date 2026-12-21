@@ -1,0 +1,88 @@
+panel	status	file	script	notes
+Fig.01a	external			clinical timeline and imaging
+Fig.01b	main	long-tracking/repertoire/pbl_tumor_venn.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.01c	main	long-tracking/repertoire/traj_pbl_til.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.01d	main	long-tracking/repertoire/traj_pbl_top30.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	day 0 and day 42 pages
+Fig.01e	main	long-tracking/repertoire/traj_pbl_non_neutral.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	day-14 (n=53) and day-42 (n=146) wave pages
+Fig.01f	main	long-tracking/repertoire/traj_pbl_non_neutral.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	slow wave page (n=47)
+Fig.01g	main	long-tracking/phenotype/cd8_pd1_markers_selected.pdf	scripts/long-tracking/script-flow-phenotype.Rmd	
+Fig.01h	main	long-tracking/expanding-phenotype/figures/tcell_state_umap.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	
+Fig.01i	main	long-tracking/long-pheno-shifts/figures/persistent_state_pooled.pdf	scripts/long-tracking/script-long-pheno-shifts.Rmd	
+Fig.01j	main	long-tracking/expanding-phenotype/figures/tcell_state_barplot.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	
+Fig.01k	main	long-tracking/expanding-phenotype/figures/wave_genes_dotplot.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	CD8+ part (CD4+ part = Fig.S04e)
+Fig.02a	external			schematic
+Fig.02b	external			schematic
+Fig.02c	main	tcr-library/volcano.pdf	scripts/tcr-library/rmd/script-volcano-plots-TCL.Rmd	the 3 volcanoes: relevant, irrelevant, positive controls
+Fig.02d	external			schematic
+Fig.02e	external			4-1BB / IFN-g heatmap of the 26 hits; validation data not in this repo
+Fig.02f	main	long-tracking/repertoire/traj_pbl_tcrlib_tested_hits.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.02g	main	long-tracking/repertoire/pie_tcrlib_hits.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	category labels renamed in the figure
+Fig.02h	external			Venn of tumor-reactive IDs, CD3+ vs CD3+ PD-1+; drawn outside R
+Fig.02i	main	long-tracking/repertoire/bar_reactive_tcr_id_cells_cd3_pd1.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.03a	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_manual.annotation.pdf + cd8_int_nn_piechart_manual.annotation.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.03b	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_reactivity.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.03c	main	single-cell/integrated/plots-manuscript/cd8_int_nn_alluvial_reactivity.pdf + cd8_int_nn_piechart_pheno_TR.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	tumor-reactive facet of the alluvial (other facets = Fig.S09c)
+Fig.03d	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_reactive_IDs.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.03e	main	single-cell/integrated/plots-manuscript/cd8_int_nn_alluvial_reactive_IDs.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.03f	main	single-cell/integrated/plots-manuscript/cd8_int_nn_trajectory_reactive_IDs.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.04a	main	single-cell/DEG-signatures/vhio136/cd8_int_nn/markers/plots-radar/post2_Non_reactive.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	1 of the 40 marker plots of the loop (the rest = qc)
+Fig.04b	main	single-cell/DEG-signatures/vhio136/cd8_int_nn/performance/iTAG_signature_venn.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	genes per region: performance/iTAG_signature_venn_genes.tsv
+Fig.04c	main	single-cell/DEG-signatures/vhio136/cd8_int_nn/performance/Signatures_iTAG.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	the 4 time-specific boxplots of the 12
+Fig.04d	main	single-cell/DEG-signatures/vhio136/cd8_int_nn/performance/iTAG_signature_heatmap_timepoint_genes.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	genes: performance/iTAG_signature_heatmap_timepoint_genes.tsv
+Fig.04e	main	long-tracking/expanding-phenotype/figures/signatures_waves_shared_fraction.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	
+Fig.04f	external			heatmap drawn outside R; counts = labels of panel a of single-cell/DEG-signatures/vhio136/cd8_int_nn/performance/iTAG_signature_{pre,post1,post2,post6}.pdf (m04)
+Fig.04g	external			heatmap drawn outside R; counts = labels of single-cell/DEG-signatures/yossef-cohort/{bulk,cd8_nn}/performance/iTAG_signature_on_Yossef_capture.pdf (m05)
+Fig.S01a-d	external			organoid protocol, HLA typing, WES mutations
+Fig.S02a-c	main	long-tracking/repertoire/hd_expansion.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	a Morisita, b expansion counts, c healthy-donor trajectories
+Fig.S02d	main	long-tracking/repertoire/rank_pbl_non_neutral.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	rank of newly emerging clonotypes + pie
+Fig.S02e	main	long-tracking/repertoire/traj_pbl_non_neutral.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	later pages: expanded at days 56-210
+Fig.S02f	main	long-tracking/repertoire/repertoire_similarity.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	Jaccard
+Fig.S02g	main	long-tracking/repertoire/viral_trajectories.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	EBV and HIV
+Fig.S03a	external			FlowJo gating
+Fig.S03b	main	long-tracking/phenotype/pd1_levels.pdf	scripts/long-tracking/script-flow-phenotype.Rmd	
+Fig.S03c	external			FlowJo
+Fig.S03d	main	long-tracking/phenotype/cd8_zscore_markers.pdf + cd8_pheno_selected.pdf	scripts/long-tracking/script-flow-phenotype.Rmd	
+Fig.S03e	main	long-tracking/phenotype/cd8_pd1_markers.pdf	scripts/long-tracking/script-flow-phenotype.Rmd	
+Fig.S03f	main	long-tracking/phenotype/cd4_pd1_markers.pdf	scripts/long-tracking/script-flow-phenotype.Rmd	
+Fig.S04a	main	single-cell/integrated/plots-manuscript/{cd4,cd8}_int_umap_cluster_annotations.pdf + {cd4,cd8}_int_umap_PD-1_enrichment.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S04b	main	long-tracking/long-pheno-shifts/figures/persistent_state_examples.pdf	scripts/long-tracking/script-long-pheno-shifts.Rmd	
+Fig.S04c	main	long-tracking/expanding-phenotype/figures/lineage_barplot.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	restored 2026-12-21 (removed in the 2026-12-12 trim); bar order and legend title edited in the figure
+Fig.S04d	main	long-tracking/expanding-phenotype/figures/volcano_by_group.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	
+Fig.S04e	main	long-tracking/expanding-phenotype/figures/wave_genes_dotplot.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	CD4+ part
+Fig.S04f	main	long-tracking/expanding-phenotype/figures/signature_scores.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	restored 2026-12-21 (removed in the 2026-12-12 trim)
+Fig.S05a	main	long-tracking/repertoire/rank_tcrlib_cdr3b.pdf + pie_tcrlib_matching_cdr3b.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S05b	main	long-tracking/repertoire/pie_tcrlib_criteria.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S06a-c	external			gating, 4-1BB / ELISpot, validation assays
+Fig.S06d	main	long-tracking/repertoire/traj_tcrlib_matching_cdr3b_criteria_facet.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S06e	main	long-tracking/repertoire/traj_tcrlib_matching_cdr3b_by_criteria.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S07a	main	long-tracking/repertoire/traj_tcr_selection.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S07b	external			4-1BB / IFN-g heatmap of the extended TCRs (as Fig.02e)
+Fig.S07c	external			validation assays
+Fig.S07d	main	long-tracking/repertoire/traj_tcr_selection_reactivity.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S07e	main	long-tracking/repertoire/traj_pbl_traj_tested_hits.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S07f	main	long-tracking/repertoire/traj_pbl_traj_tested_hits_facet.pdf	scripts/long-tracking/script-bulk-tcrb.Rmd	
+Fig.S08a	main	single-cell/integrated/plots-manuscript/{cd4,cd8}_int_umap_tested_TCRs.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S08b	main	single-cell/integrated/plots-manuscript/{cd4,cd8}_int_umap_reactivity.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S08c	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_{cluster_annotations,ProjecTILs_annotations,PD-1_enrichment,tested_TCRs}.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S08d	main	single-cell/integrated/plots-manuscript/cd8_int_nn_barplot_TCRlibrary_day{0,14,42,140}.pdf + cd8_int_nn_umap_tested_TCRs_time.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S08e	main	single-cell/integrated/plots-manuscript/cd8_int_nn_dotplot_phenotypes.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S09a	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_cloneSize_time.pdf + cd8_int_nn_barplot_cloneSize_day{14,42}.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S09b	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_reactivity_time.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S09c	main	single-cell/integrated/plots-manuscript/cd8_int_nn_alluvial_reactivity.pdf + cd8_int_nn_piechart_pheno_{NR,Auto-reactive,EBV,CMV}.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	other facets of the Fig.03c alluvial
+Fig.S09d	main	single-cell/integrated/plots-manuscript/cd8_int_nn_{alluvial_TIL_manual.annotation,piechart_pheno_PBL-TIL,piechart_tumor_overlap}.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S09e	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_PBL_TIL_reactive_ID.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
+Fig.S10a	main	long-tracking/expanding-phenotype/figures/signatures_waves_upset.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	
+Fig.S10b	main	single-cell/DEG-signatures/vhio136/cd8_int_nn/performance/iTAG_signature_{pre,post1,post2,post6}.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	panel b (cumulative curves), CD3+ and CD3+ PD-1+
+-	table	single-cell/DEG-signatures/yossef-cohort/{bulk,cd8_nn}/performance/auc_{per_patient,summary,tests}.tsv + auc_sentence.txt	scripts/single-cell/rmd/m05-signatures-yossef.Rmd	per-patient AUC on the Yossef cohort; support the text (plots in exploratory/yossef-extra)
+-	qc	single-cell/DEG-signatures/vhio136/cd8_int_nn/markers/plots-radar/*.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	the other 39 marker plots (one per timepoint x comparison)
+-	qc	single-cell/{vhio,rootpath,yossef-cohort}/plots-qc/	scripts/single-cell/rmd/m01-data-load-*.Rmd	per-batch QC
+-	qc	single-cell/integrated/plots-qc/	scripts/single-cell/rmd/m02-data-integration.Rmd	integration QC (IC01-IC09)
+-	qc	single-cell/integrated/tcell-state-annotation/figures/	scripts/single-cell/rmd/m06-tcell-state-annotation.Rmd	annotation agreement and markers per Monaco label
+-	qc	tcr-library/edger/*/	scripts/tcr-library/rmd/script-hit-identification-TCL.Rmd	edgeR per comparison and single volcanoes
+-	exploratory	exploratory/dominant-clones/	scripts/exploratory/script-dominant-clones.Rmd	the 24 largest day-14 CD8+ clonotypes over the series (not in the paper; moved 2026-12-21)
+-	exploratory	exploratory/bulk-tcrb-extra/	scripts/exploratory/script-bulk-tcrb-extra.Rmd	traj_pbl_unseen, rank_pbl_non_neutral_zoom, biopsy_rank (from script-bulk-tcrb)
+-	exploratory	exploratory/flow-phenotype-extra/	scripts/exploratory/script-flow-phenotype-extra.Rmd	cd4_pheno_markers, cd4_pheno_selected, cd4_zscore_markers, cd8_pheno_markers (from script-flow-phenotype)
+-	exploratory	exploratory/single-cell-extra/	scripts/exploratory/script-single-cell-extra.Rmd	published-signature scores, cloneSize UMAP/pie, PD-1 pie, PBL-TIL reactive-ID alluvial, cd4/cd8_int ProjecTILs and cloneSize UMAPs, phenotype-trajectory tables (from m03)
+-	exploratory	exploratory/bulk-sc-phenotype/	scripts/exploratory/script-bulk-sc-phenotype.Rmd	bulk trajectories coloured by single-cell state (was scripts/long-tracking/)
+-	exploratory	exploratory/itag-extra/	scripts/exploratory/script-itag-extra.Rmd	iTAG_signature_all, iTAG_signature_heatmap_top_DEGs (from m04)
+-	exploratory	exploratory/yossef-extra/{bulk,cd8_nn}/	scripts/exploratory/script-yossef-extra.Rmd	Yossef yield, curves, ROC and AUC forest plots (from m05)

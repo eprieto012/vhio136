@@ -44,64 +44,7 @@ rm(sigs)
 
 # performance
 
-Overall performance of the transcriptomic signatures.
-
-```{r, warning=FALSE}
-g1 <- plot_box_with_stats(
-  seurat_object = object,
-  feature = "iTAG_pre_UCell",
-  group_by = "category",
-  comparisons = list(c("Reactive", "Other")),
-  category_colors = category_colors_yossef
-)
-g2 <- plot_box_with_stats(
-  seurat_object = object,
-  feature = "iTAG_post1_UCell",
-  group_by = "category",
-  comparisons = list(c("Reactive", "Other")),
-  category_colors = category_colors_yossef
-)
-g3 <- plot_box_with_stats(
-  seurat_object = object,
-  feature = "iTAG_post2_UCell",
-  group_by = "category",
-  comparisons = list(c("Reactive", "Other")),
-  category_colors = category_colors_yossef
-)
-g4 <- plot_box_with_stats(
-  seurat_object = object,
-  feature = "iTAG_post6_UCell",
-  group_by = "category",
-  comparisons = list(c("Reactive", "Other")),
-  category_colors = category_colors_yossef
-)
-g5 <- plot_box_with_stats(
-  seurat_object = object,
-  feature = "iTAG_all_UCell",
-  group_by = "category",
-  comparisons = list(c("Reactive", "Other")),
-  category_colors = category_colors_yossef
-)
-g6 <- plot_box_with_stats(
-  seurat_object = object,
-  feature = "Yossef_NeoTCR_PBL_UCell",
-  group_by = "category",
-  comparisons = list(c("Reactive", "Other")),
-  category_colors = category_colors_yossef
-)
-g7 <- plot_box_with_stats(
-  seurat_object = object,
-  feature = "TRTPBL_UCell",
-  group_by = "category",
-  comparisons = list(c("Reactive", "Other")),
-  category_colors = category_colors_yossef
-)
-p <- wrap_plots(list(g1, g2, g3, g4, g5, g6, g7), ncol = 7)
-plots_list[["iTAG_signature_on_Yossef_yield"]] <- p
-rm(g1, g2, g3, g4, g5, g6, g7, p)
-```
-
-The number of TCRs captured by iTAG signatures in the Yossef et al. cohort.
+The number of TCRs captured by iTAG signatures in the Yossef et al. cohort (their counts feed a heatmap drawn outside R). The score boxplots, recovery curves, ROC curves and AUC forest plots are in `scripts/exploratory/script-yossef-extra.Rmd` (in no figure).
 
 ```{r}
 top_clonotypes <- 100
@@ -119,36 +62,6 @@ plots_list[["iTAG_signature_on_Yossef_capture"]] <- wrap_plots(performance_plots
 rm(performance_plots, res, i)
 ```
 
-Reactive TCRs identified vs interrogated TCRs.
-
-```{r}
-set.seed(SEED)
-performance_plots <- list()
-for (i in unique(object$patient)) {
-  performance_plots[[i]] <- plot_reactive_tcrs_vs_tested_yossef(object,
-                                                                step = 25,
-                                                                pivot_cols = signatures_to_compare,
-                                                                sample_id = i
-  )
-}
-plots_list[["iTAG_signature_on_Yossef_curves"]] <- wrap_plots(performance_plots, ncol = 4, guides = "collect") & theme(legend.position = "bottom")
-rm(performance_plots, i)
-```
-
-ROC curves.
-
-```{r}
-auc_plots <- list()
-for (i in unique(object$patient)) {
-  auc_plots[[i]] <- plot_ROC_curves_yossef(object,
-                                           pivot_cols = signatures_to_compare,
-                                           sample_id = i
-  )
-}
-plots_list[["iTAG_signature_on_Yossef_auc"]] <- wrap_plots(auc_plots, ncol = 4, guides = "collect") & theme(legend.position = "bottom")
-rm(auc_plots, i)
-```
-
 Save plots.
 
 ```{r, warning=FALSE}
@@ -164,25 +77,11 @@ rm(plot_dir)
 
 # CD8+ non-naïve
 
-Same evaluation restricted to CD8+ non-naïve T cells (scGate CD8T, excluding ProjecTILs CD8.NaiveLike and CD8.MAIT; annotated in m01-data-load-yossef.Rmd), the population on which the iTAG signatures were built. Unlike vhio136, where CD8 cells come from the consensus of MAGIC/pdfCluster and scGate, here CD8 cells are defined by scGate only, because this cohort has no MAGIC/pdfCluster step. Signature scores are the ones computed above on all cells (UCell scores each cell independently). Plots are saved in `DEG-signatures/yossef-cohort/cd8_nn/performance/` (all-cell results in `DEG-signatures/yossef-cohort/bulk/performance/`).
+Same capture evaluation restricted to CD8+ non-naïve T cells (scGate CD8T, excluding ProjecTILs CD8.NaiveLike and CD8.MAIT; annotated in m01-data-load-yossef.Rmd), the population on which the iTAG signatures were built. Unlike vhio136, where CD8 cells come from the consensus of MAGIC/pdfCluster and scGate, here CD8 cells are defined by scGate only, because this cohort has no MAGIC/pdfCluster step. Signature scores are the ones computed above on all cells (UCell scores each cell independently). Saved in `DEG-signatures/yossef-cohort/cd8_nn/performance/` (all-cell results in `DEG-signatures/yossef-cohort/bulk/performance/`).
 
 ```{r, warning=FALSE}
 object_cd8_nn <- subset(object, subset = celltype == "cd8" & !functional.cluster %in% c("CD8.NaiveLike", "CD8.MAIT"))
 table(object_cd8_nn$patient, object_cd8_nn$category)
-yield_features <- c("iTAG_pre_UCell", "iTAG_post1_UCell", "iTAG_post2_UCell", "iTAG_post6_UCell", "iTAG_all_UCell", "Yossef_NeoTCR_PBL_UCell", "TRTPBL_UCell")
-plots_cd8_nn <- list()
-plots_cd8_nn[["yield"]] <- wrap_plots(
-  lapply(yield_features, function(feature_i) {
-    plot_box_with_stats(
-      seurat_object = object_cd8_nn,
-      feature = feature_i,
-      group_by = "category",
-      comparisons = list(c("Reactive", "Other")),
-      category_colors = category_colors_yossef
-    )
-  }),
-  ncol = 7
-)
 performance_plots <- list()
 for (i in unique(object_cd8_nn$patient)) {
   performance_plots[[i]] <- plot_reactive_top_yossef(object_cd8_nn,
@@ -191,38 +90,17 @@ for (i in unique(object_cd8_nn$patient)) {
                                                      top_n = top_clonotypes
   )$plot
 }
-plots_cd8_nn[["capture"]] <- wrap_plots(performance_plots, ncol = 4)
-set.seed(SEED)
-performance_plots <- list()
-for (i in unique(object_cd8_nn$patient)) {
-  performance_plots[[i]] <- plot_reactive_tcrs_vs_tested_yossef(object_cd8_nn,
-                                                                step = 25,
-                                                                pivot_cols = signatures_to_compare,
-                                                                sample_id = i
-  )
-}
-plots_cd8_nn[["curves"]] <- wrap_plots(performance_plots, ncol = 4, guides = "collect") & theme(legend.position = "bottom")
-performance_plots <- list()
-for (i in unique(object_cd8_nn$patient)) {
-  performance_plots[[i]] <- plot_ROC_curves_yossef(object_cd8_nn,
-                                                   pivot_cols = signatures_to_compare,
-                                                   sample_id = i
-  )
-}
-plots_cd8_nn[["auc"]] <- wrap_plots(performance_plots, ncol = 4, guides = "collect") & theme(legend.position = "bottom")
 plot_dir <- file.path(sig_root, "yossef-cohort", "cd8_nn", "performance")
 dir.create(plot_dir, recursive = TRUE, showWarnings = FALSE)
-for (i in names(plots_cd8_nn)) {
-  pdf(file = file.path(plot_dir, paste0("iTAG_signature_on_Yossef_", i, ".pdf")), width = 297 / 15, height = 210 / 15)
-  print(plots_cd8_nn[[i]])
-  dev.off()
-}
-rm(object_cd8_nn, yield_features, plots_cd8_nn, performance_plots, plot_dir, i)
+pdf(file = file.path(plot_dir, "iTAG_signature_on_Yossef_capture.pdf"), width = 297 / 15, height = 210 / 15)
+print(wrap_plots(performance_plots, ncol = 4))
+dev.off()
+rm(object_cd8_nn, performance_plots, plot_dir, i)
 ```
 
 # AUC summary across patients
 
-Per-patient AUC at the clonotype level (same definition as the ROC plots: a clonotype is reactive if any of its cells is Reactive, scored by the mean across its cells), with DeLong 95% CI. Across patients: median and range, and paired two-sided Wilcoxon signed-rank test of each iTAG signature vs each published signature (one AUC per patient and signature; BH correction over all comparisons within each cell set). Saved in `signatures/{bulk,cd8_nn}/`: `auc_per_patient.tsv`, `auc_summary.tsv`, `auc_tests.tsv`, `iTAG_signature_on_Yossef_auc_forest.pdf` and `auc_sentence.txt`.
+Per-patient AUC at the clonotype level (same definition as the ROC plots: a clonotype is reactive if any of its cells is Reactive, scored by the mean across its cells), with DeLong 95% CI. Across patients: median and range, and paired two-sided Wilcoxon signed-rank test of each iTAG signature vs each published signature (one AUC per patient and signature; BH correction over all comparisons within each cell set). Saved in `DEG-signatures/yossef-cohort/{bulk,cd8_nn}/performance/`: `auc_per_patient.tsv`, `auc_summary.tsv`, `auc_tests.tsv` and `auc_sentence.txt` (they support the text; the forest plot of these AUCs is in `scripts/exploratory/script-yossef-extra.Rmd`).
 
 ```{r, warning=FALSE}
 reference_signatures <- c("Yossef_NeoTCR_PBL_UCell", "TRTPBL_UCell")
@@ -272,25 +150,8 @@ for (set_i in names(auc_sets)) {
   sentence <- auc_sentence(res, n_patients, auc_sets[[set_i]]$cells)
   writeLines(sentence, file.path(plot_dir, "auc_sentence.txt"))
   message("[", set_i, "] ", sentence)
-  p <- auc_df %>%
-    filter(!is.na(AUC)) %>%
-    mutate(signature = factor(signature, levels = rev(signatures_to_compare))) %>%
-    ggplot(aes(x = AUC, y = signature, color = signature)) +
-    geom_vline(xintercept = 0.5, linetype = "dashed", color = "gray60") +
-    geom_pointrange(aes(xmin = CI_low, xmax = CI_high), size = 0.3) +
-    geom_point(data = res$summary %>% mutate(signature = factor(signature, levels = rev(signatures_to_compare))),
-               aes(x = median_AUC), shape = 124, size = 6, color = "black") +
-    facet_wrap(~ paste0(patient, " (", n_reactive, "/", n_clonotypes, " reactive clonotypes)"), ncol = 4) +
-    scale_color_manual(values = signature_colors, guide = "none") +
-    scale_y_discrete(labels = signature_labels) +
-    coord_cartesian(xlim = c(0, 1)) +
-    labs(x = "AUC (DeLong 95% CI); black bar = median across patients", y = NULL, title = paste0("Yossef et al. cohort, ", auc_sets[[set_i]]$cells)) +
-    theme_minimal(base_size = 11)
-  pdf(file = file.path(plot_dir, "iTAG_signature_on_Yossef_auc_forest.pdf"), width = 297 / 20, height = 210 / 20)
-  print(p)
-  dev.off()
 }
-rm(reference_signatures, signature_labels, auc_sentence, auc_sets, set_i, plot_dir, auc_df, res, n_patients, sentence, p)
+rm(reference_signatures, signature_labels, auc_sentence, auc_sets, set_i, plot_dir, auc_df, res, n_patients, sentence)
 ```
 
 ```{r, warning=FALSE}

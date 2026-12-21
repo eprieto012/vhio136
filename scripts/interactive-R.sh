@@ -14,6 +14,10 @@ export PKG_CONFIG_LIBDIR="$ENV_REPRO/lib/pkgconfig:$ENV_REPRO/share/pkgconfig"
 export PKG_CONFIG_PATH="$PKG_CONFIG_LIBDIR"
 # en_US.UTF-8 is not installed on the nodes; R already fell back to "C"
 export LC_ALL=C.UTF-8
+# Figures ask for "Arial", which is not installed on the nodes; this fontconfig file adds setup/fonts/ (Arimo, same
+# widths as Arial) so that every node resolves it to the same font (see setup/fonts/vhio136-fonts.conf)
+FONTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../setup/fonts" && pwd)" || exit 1
+export FONTCONFIG_FILE="$FONTS_DIR/vhio136-fonts.conf"
 
 # renv-vhio136/.Rprofile activates renv; R_LIBS* unset so only the renv library is used.
 cd "$PROJECT"

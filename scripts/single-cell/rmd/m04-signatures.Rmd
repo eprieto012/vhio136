@@ -418,308 +418,189 @@ plots_list[["iTAG_signature_post6"]] <- wrap_plots(
 ) + plot_annotation(title = "Post6")
 ```
 
-### All
+# Venn diagram
+
+Overlap of the four time-specific iTAG signatures. A gene is shared only if it changes in the same direction (`-` marks down genes); genes up at one timepoint and down at another stay in separate regions.
 
 ```{r}
-top_clonotypes <- 100
-signatures_to_compare <- c("iTAG_pre_UCell", "iTAG_post1_UCell", "iTAG_post2_UCell", "iTAG_post6_UCell", "iTAG_all_UCell", "Yossef_NeoTCR_PBL_UCell", "TRTPBL_UCell")
-signatures_to_compare <- factor(signatures_to_compare, levels = signatures_to_compare)
-plots_cd3 <- generate_plots_all(
-  object = obj,
-  time_filter = NULL,
-  enrichment_filter = "bulk",
-  title_suffix = "All"
+venn_signatures <- readRDS(file.path(sig_root, compartment, "markers", "itag_signatures.rds"))
+venn_sets <- list(
+  "Baseline" = venn_signatures$iTAG_pre,
+  "Day 14" = venn_signatures$iTAG_post1,
+  "Day 42" = venn_signatures$iTAG_post2,
+  "Day 140" = venn_signatures$iTAG_post6
 )
-plots_cd3pd1 <- generate_plots_all(
-  object = obj,
-  time_filter = NULL,
-  enrichment_filter = c("bulk", "pd1"),
-  title_suffix = "All"
+venn_dir <- file.path(sig_root, compartment, "performance")
+dir.create(venn_dir, recursive = TRUE, showWarnings = FALSE)
+# --- Outline colours = the iTAG signature colours of the performance curves; saved at final size, text in pt ---
+venn_colors <- unname(signature_colors[c("iTAG_pre_UCell", "iTAG_post1_UCell", "iTAG_post2_UCell", "iTAG_post6_UCell")])
+p_venn <- ggvenn::ggvenn(
+  venn_sets,
+  show_percentage = FALSE,
+  fill_alpha = 0,
+  stroke_color = venn_colors,
+  stroke_size = 0.6,
+  set_name_size = 7 / .pt,
+  text_size = 7 / .pt
 )
-plots_list[["iTAG_signature_all"]] <- wrap_plots(
-  plots_cd3$a, plots_cd3$b, plots_cd3$c,
-  plots_cd3pd1$a, plots_cd3pd1$b, plots_cd3pd1$c,
-  ncol = 3
-) + plot_annotation(title = "All")
+ggsave(
+  file.path(venn_dir, "iTAG_signature_venn.pdf"),
+  p_venn,
+  width = 2.6,
+  height = 2.3
+)
+# --- One row per signed gene: which signatures contain it ---
+venn_genes <- unique(unlist(venn_sets, use.names = FALSE))
+in_set <- sapply(venn_sets, function(s) venn_genes %in% s)
+venn_table <- data.frame(
+  gene = sub("-$", "", venn_genes),
+  direction = ifelse(grepl("-$", venn_genes), "down", "up"),
+  region = apply(in_set, 1, function(x) paste(colnames(in_set)[x], collapse = " & ")),
+  n_signatures = rowSums(in_set),
+  in_set,
+  check.names = FALSE
+) %>%
+  arrange(desc(n_signatures), region, direction, gene)
+write.table(
+  venn_table,
+  file.path(venn_dir, "iTAG_signature_venn_genes.tsv"),
+  sep = "\t",
+  quote = FALSE,
+  row.names = FALSE
+)
+print(table(venn_table$region))
+rm(venn_signatures, venn_sets, venn_dir, venn_colors, p_venn, venn_genes, in_set, venn_table)
 ```
 
-# Heatmap
+# Heatmap of timepoint-defining genes
 
-Top-20 DEGs between Reactive vs Other per timepoint, with no duplicates across timepoints.
+Expression in the Reactive cells of each timepoint of the top up genes of each time-specific iTAG signature. A gene is a candidate for a timepoint if it is an up gene of that signature with Wilcoxon p < `def_p_cutoff` in Reactive vs all other cells at that timepoint (the cutoff used to build the signatures) and the Reactive cells express it more at that timepoint than at any other, so each gene peaks in its own block. Per timepoint, the `def_top_n` candidates with the highest log2FC are shown. log2FC = log2(mean(expm1) + 1) differences: Seurat 5 `avg_log2FC` adds a 1/n pseudocount that inflates the fold change of small groups. Values = mean expression of the Reactive cells, log1p(mean(expm1)), as a z-score per gene. Blue-white-red scale, square cells, with timepoints in rows and genes in columns.
 
 ```{r}
-top_n_per_timepoint <- 20
-time_order <- c("pre", "post1", "post2", "post6")
-assay_use <- DefaultAssay(obj)
-test_use <- "wilcox"
-signatures <- readRDS(file.path(sig_root, compartment, "markers", "itag_signatures.rds"))
-signature_genes <- signatures$iTAG_all %>%
-  unique() %>%
-  .[!grepl("-$", .)]
-obj_de <- obj
-if (inherits(obj_de[[assay_use]], "Assay5")) {
-  obj_de <- JoinLayers(
-    object = obj_de,
-    assay = assay_use
-  )
-}
-available_genes <- rownames(obj_de[[assay_use]])
-signature_genes <- intersect(
-  signature_genes,
-  available_genes
-)
-if (length(signature_genes) == 0) {
-  stop("No genes from signatures$iTAG_all were found in the selected assay.")
-}
-obj_de$reactive_vs_other <- ifelse(
-  !is.na(obj_de$category) &
-    obj_de$category == "Reactive",
-  "Reactive",
-  "Other"
-)
-obj_de$Time <- factor(
-  as.character(obj_de$time),
-  levels = time_order
-)
-markers_by_time <- vector(
-  mode = "list",
-  length = length(time_order)
-)
-names(markers_by_time) <- time_order
-cell_counts_by_time <- vector(
-  mode = "list",
-  length = length(time_order)
-)
-names(cell_counts_by_time) <- time_order
-for (tm in time_order) {
-  cells_tm <- rownames(obj_de@meta.data)[
-    !is.na(obj_de$Time) &
-      as.character(obj_de$Time) == tm
-  ]
-  if (length(cells_tm) == 0) {
-    warning(
-      paste0(
-        "No cells were found for timepoint: ",
-        tm
-      )
-    )
-    next
-  }
-  obj_tm <- subset(
-    obj_de,
-    cells = cells_tm
-  )
-  Idents(obj_tm) <- "reactive_vs_other"
-  group_counts <- table(
-    Idents(obj_tm)
-  )
-  cell_counts_by_time[[tm]] <- tibble(
-    Time = tm,
-    group = names(group_counts),
-    n_cells = as.integer(group_counts)
-  )
-  if (
-    !"Reactive" %in% names(group_counts) ||
-      !"Other" %in% names(group_counts)
-  ) {
-    warning(
-      paste0(
-        tm,
-        " does not contain both Reactive and Other cells."
-      )
-    )
-    next
-  }
-  if (
-    group_counts[["Reactive"]] < 3 ||
-      group_counts[["Other"]] < 3
-  ) {
-    warning(
-      paste0(
-        tm,
-        " contains fewer than 3 cells in at least one group."
-      )
-    )
-    next
-  }
-  features_tm <- intersect(
-    signature_genes,
-    rownames(obj_tm[[assay_use]])
-  )
-  markers_tm <- FindMarkers(
-    object = obj_tm,
-    ident.1 = "Reactive",
-    ident.2 = NULL,
-    assay = assay_use,
-    slot = "data",
-    features = features_tm,
-    test.use = test_use,
+def_time_labels <- c("pre" = "Baseline", "post1" = "Day 14", "post2" = "Day 42", "post6" = "Day 140")
+def_top_n <- 10
+def_p_cutoff <- 1e-3
+def_dir <- file.path(sig_root, compartment, "performance")
+def_signatures <- readRDS(file.path(sig_root, compartment, "markers", "itag_signatures.rds"))
+# --- Up genes of each signature (one row per gene and signature) ---
+def_members <- bind_rows(lapply(names(def_time_labels), function(tp) {
+  tibble(gene = def_signatures[[paste0("iTAG_", tp)]], time = tp)
+})) %>%
+  filter(!grepl("-$", gene))
+def_genes <- intersect(unique(def_members$gene), rownames(obj[["RNA"]]))
+# --- Reactive vs all other cells at each timepoint: Wilcoxon p (FindMarkers), log2FC and mean expression ---
+def_expr <- LayerData(obj, assay = "RNA", layer = "data")[def_genes, , drop = FALSE]
+obj$def_group <- paste(obj$time, ifelse(obj$category %in% "Reactive", "Reactive", "Other"), sep = "_")
+Idents(obj) <- "def_group"
+def_stats <- bind_rows(lapply(names(def_time_labels), function(tp) {
+  cells_1 <- colnames(obj)[obj$def_group == paste0(tp, "_Reactive")]
+  cells_2 <- colnames(obj)[obj$def_group == paste0(tp, "_Other")]
+  de <- FindMarkers(
+    obj,
+    ident.1 = paste0(tp, "_Reactive"),
+    ident.2 = paste0(tp, "_Other"),
+    assay = "RNA",
+    features = def_genes,
     logfc.threshold = 0,
     min.pct = 0,
     min.diff.pct = -Inf,
-    only.pos = FALSE,
-    base = 2,
-    fc.name = "avg_log2FC",
     verbose = FALSE
   ) %>%
-    rownames_to_column("gene") %>%
-    as_tibble() %>%
-    mutate(
-      Time = factor(
-        tm,
-        levels = time_order
-      ),
-      n_Reactive = as.integer(
-        group_counts[["Reactive"]]
-      ),
-      n_Other = as.integer(
-        group_counts[["Other"]]
-      )
-    )
-  markers_by_time[[tm]] <- markers_tm
-}
-findmarkers_results <- bind_rows(
-  markers_by_time
-) %>%
-  mutate(
-    Time = factor(
-      as.character(Time),
-      levels = time_order
-    )
+    rownames_to_column("gene")
+  mean_1 <- Matrix::rowMeans(expm1(def_expr[, cells_1, drop = FALSE]))
+  mean_2 <- Matrix::rowMeans(expm1(def_expr[, cells_2, drop = FALSE]))
+  tibble(
+    gene = def_genes,
+    time = tp,
+    log2FC = log2(mean_1 + 1) - log2(mean_2 + 1),
+    expr_Reactive = log1p(mean_1),
+    expr_Other = log1p(mean_2),
+    n_Reactive = length(cells_1),
+    n_Other = length(cells_2)
   ) %>%
-  arrange(
-    Time,
-    desc(avg_log2FC),
-    gene
-  )
-cell_counts_by_time <- bind_rows(
-  cell_counts_by_time
-) %>%
-  mutate(
-    Time = factor(
-      Time,
-      levels = time_order
-    )
-  ) %>%
-  arrange(
-    Time,
-    group
-  )
-print(cell_counts_by_time)
-if (nrow(findmarkers_results) == 0) {
-  stop("FindMarkers did not return results for any timepoint.")
-}
-top_genes_by_time <- findmarkers_results %>%
-  filter(
-    is.finite(avg_log2FC),
-    avg_log2FC > 0
-  ) %>%
-  group_by(Time) %>%
-  arrange(
-    desc(avg_log2FC),
-    gene,
-    .by_group = TRUE
-  ) %>%
-  slice_head(
-    n = top_n_per_timepoint
-  ) %>%
-  mutate(
-    rank_within_timepoint = row_number()
-  ) %>%
+    left_join(dplyr::select(de, gene, p_val), by = "gene")
+}))
+obj$def_group <- NULL
+print(distinct(def_stats, time, n_Reactive, n_Other))
+# --- Timepoint where the Reactive cells express each gene most ---
+def_peak <- def_stats %>%
+  group_by(gene) %>%
+  slice_max(expr_Reactive, n = 1, with_ties = FALSE) %>%
   ungroup() %>%
-  arrange(
-    Time,
-    rank_within_timepoint
-  ) %>%
-  select(
-    Time,
-    rank_within_timepoint,
-    gene,
-    avg_log2FC,
-    pct.1,
-    pct.2,
-    p_val,
-    p_val_adj,
-    n_Reactive,
-    n_Other
-  )
-print(top_genes_by_time)
-top_gene_counts <- top_genes_by_time %>%
-  dplyr::count(
-    Time,
-    name = "n_selected"
-  )
-print(top_gene_counts)
-selected_genes <- top_genes_by_time %>%
-  pull(gene) %>%
-  unique()
-if (length(selected_genes) == 0) {
-  stop("No genes with positive avg_log2FC were available for the heatmap.")
-}
-common_times <- time_order[
-  time_order %in%
-    as.character(
-      unique(findmarkers_results$Time)
-    )
-]
-hm_long <- tidyr::crossing(
-  gene = selected_genes,
-  Time = common_times
-) %>%
-  left_join(
-    findmarkers_results %>%
-      transmute(
-        gene,
-        Time = as.character(Time),
-        avg_log2FC
-      ),
-    by = c(
-      "gene",
-      "Time"
-    )
-  )
-if (anyNA(hm_long$avg_log2FC)) {
-  warning(
-    "Some selected gene-timepoint combinations were absent from FindMarkers and were replaced with 0."
-  )
-}
-hm <- hm_long %>%
-  mutate(
-    avg_log2FC = replace_na(
-      avg_log2FC,
-      0
-    ),
-    Time = factor(
-      Time,
-      levels = common_times
-    )
-  ) %>%
-  pivot_wider(
-    names_from = Time,
-    values_from = avg_log2FC
-  ) %>%
-  column_to_rownames("gene") %>%
+  dplyr::select(gene, time)
+# --- Candidates: significant up genes of each signature, kept only at the timepoint where the Reactive cells express
+#     them most. A gene that is more specific on a day whose signature it did not enter (few Reactive cells on Day 140)
+#     or that is higher on another day in every cell (day and batch are confounded) would otherwise not peak in its
+#     own block ---
+def_candidates <- def_members %>%
+  filter(gene %in% def_genes) %>%
+  left_join(dplyr::select(def_stats, gene, time, log2FC, p_val), by = c("gene", "time")) %>%
+  filter(p_val < def_p_cutoff, log2FC > 0) %>%
+  inner_join(def_peak, by = c("gene", "time"))
+def_selected <- def_candidates %>%
+  group_by(time) %>%
+  slice_max(log2FC, n = def_top_n, with_ties = FALSE) %>%
+  ungroup() %>%
+  arrange(factor(time, levels = names(def_time_labels)), desc(log2FC))
+print(dplyr::count(def_selected, time))
+# --- Timepoints in rows, genes in columns ---
+def_hm <- def_stats %>%
+  filter(gene %in% def_selected$gene) %>%
+  dplyr::select(gene, time, expr_Reactive) %>%
+  pivot_wider(names_from = gene, values_from = expr_Reactive) %>%
+  column_to_rownames("time") %>%
   as.matrix()
-hm <- hm[
-  selected_genes,
-  common_times,
-  drop = FALSE
-]
-p <- pheatmap(
-  hm,
-  scale = "row",
-  cluster_rows = TRUE,
-  cluster_cols = FALSE,
-  color = colorRampPalette(c("#4575b4", "#f7f7f7", "#d73027"))(100),
-  main = paste0(
-    "Top ",
-    top_n_per_timepoint,
-    " FindMarkers Genes per Timepoint: Reactive vs. All Other Cells"
-  ),
-  cellheight = 10,
-  cellwidth = 20
+def_hm <- def_hm[names(def_time_labels), def_selected$gene, drop = FALSE]
+rownames(def_hm) <- unname(def_time_labels)
+def_annotation <- data.frame(
+  Signature = factor(unname(def_time_labels[def_selected$time]), levels = unname(def_time_labels)),
+  row.names = def_selected$gene
 )
-plots_list[["iTAG_signature_heatmap_top_DEGs"]] <- p
+def_annotation_colors <- list(Signature = setNames(
+  unname(signature_colors[paste0("iTAG_", names(def_time_labels), "_UCell")]),
+  unname(def_time_labels)
+))
+# --- With 4 rows a z-score per gene is at most 1.5 in absolute value: the breaks cover every value and keep white at 0.
+#     Square cells; the page is taller than the heatmap so the colour legend is not cut ---
+pheatmap(
+  def_hm,
+  scale = "column",
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  gaps_col = head(cumsum(table(def_annotation$Signature)), -1),
+  annotation_col = def_annotation,
+  annotation_colors = def_annotation_colors,
+  annotation_names_col = FALSE,
+  color = colorRampPalette(c("#4575b4", "#f7f7f7", "#d73027"))(100),
+  breaks = seq(-1.5, 1.5, length.out = 101),
+  main = "Reactive cells: mean expression (z-score)",
+  cellheight = 12,
+  cellwidth = 12,
+  angle_col = 90,
+  height = 3.2,
+  filename = file.path(def_dir, "iTAG_signature_heatmap_timepoint_genes.pdf")
+)
+# --- Every up gene of the four signatures, with its statistics at the signature timepoint ---
+def_table <- def_members %>%
+  filter(gene %in% def_genes) %>%
+  left_join(def_stats, by = c("gene", "time")) %>%
+  left_join(dplyr::rename(def_peak, peak_time = time), by = "gene") %>%
+  mutate(
+    signature = unname(def_time_labels[time]),
+    peak_timepoint = unname(def_time_labels[peak_time]),
+    in_heatmap = paste(gene, time) %in% paste(def_selected$gene, def_selected$time)
+  ) %>%
+  dplyr::select(gene, signature, log2FC, p_val, expr_Reactive, expr_Other, n_Reactive, n_Other, peak_timepoint,
+                in_heatmap) %>%
+  arrange(factor(signature, levels = unname(def_time_labels)), desc(log2FC))
+write.table(
+  def_table,
+  file.path(def_dir, "iTAG_signature_heatmap_timepoint_genes.tsv"),
+  sep = "\t",
+  quote = FALSE,
+  row.names = FALSE
+)
+rm(list = ls(pattern = "^def_"))
 ```
 
 # Save plots.

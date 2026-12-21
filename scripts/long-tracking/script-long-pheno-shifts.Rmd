@@ -1,0 +1,242 @@
+---
+title: "script-long-pheno-shifts"
+author: "Endika Prieto <endikaprieto@vhio.net>"
+date: "2026-12-12"
+output: html_document
+---
+
+T-cell state over time of the same T-cell clones: the clonotypes found at the four single-cell timepoints.
+
+- Objects `cd4_int.rds` and `cd8_int.rds` of m02 (every CD4+ and CD8+ T cell), only read. T-cell state of
+  `m06-tcell-state-annotation.Rmd`, as in `script-expanding-phenotype.Rmd`:
+  - CD4+: SingleR with the Monaco reference;
+  - CD8+: ProjecTILs `functional.cluster` of m02.
+- Clonotype = the cell's single TRB chain (CDR3 amino acid + V + J, `TCRb`); cells with zero or two TRB chains are
+  left out.
+- Persistent clonotype: found at the four single-cell timepoints (pre, post1, post2, post6) within one lineage.
+  Clonotypes found in both lineages are left out.
+- The bulk (unsorted) and PD1-sorted libraries of a timepoint are pooled: each timepoint is one sample.
+
+Figures:
+
+- `persistent_state_pooled.pdf`: state composition per timepoint of all persistent clones pooled, CD4+ and CD8+.
+- `persistent_state_examples.pdf`: the `n_examples` clones with the largest change in state composition vs pre.
+  - Change of a clone between pre and a post timepoint = half the summed absolute difference of the state shares
+    (0: same composition, 1: no state in common).
+  - Only contrasts with >= `min_cells_example` cells at pre and at the post timepoint count.
+  - Clones are ranked by their largest change.
+  - The change is descriptive, with no test.
+- Subtitles give the clone's TCR-library ID (`matched_ID` of m02, alpha + beta chain; the ID with most cells) and its
+  `reactivity` (m02: library screen Yes / No / Auto-reactive, plus EBV/CMV from HLA-matched VDJdb/IEDB entries).
+
+```
+cd /mnt/bioinfnas/immuno/eprieto/analyses/vhio136
+scripts/run-rmd.sh -J long_pheno_shifts scripts/long-tracking/script-long-pheno-shifts.Rmd
+```
+
+# setup
+
+```{r setup, message=FALSE, warning=FALSE}
+setup_dir <- normalizePath("../setup", mustWork = TRUE)
+source(file.path(setup_dir, "setup.R"))
+out_dir <- file.path(project_dir, "results", "long-tracking", "long-pheno-shifts")
+fig_dir <- file.path(out_dir, "figures")
+tab_dir <- file.path(out_dir, "tables")
+for (d in c(fig_dir, tab_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+int_dir <- file.path(datapath, "integrated", "seurat")
+annotation_file <- file.path(project_dir, "results", "single-cell", "integrated", "tcell-state-annotation", "tables",
+                             "cell_annotation.tsv.gz")
+time_points <- c("pre", "post1", "post2", "post6")
+post_times <- time_points[-1]
+time_titles <- c(pre = "Pre-Tx", post1 = "Post1", post2 = "Post2", post6 = "Post6")
+lineages <- c("CD4", "CD8")
+# --- Example clones (user choice 2026-12-12): the six largest changes with more than 5 cells on each side,
+#     two rows of three ---
+min_cells_example <- 6
+n_examples <- 6
+lib_cols <- c("matched_ID", "reactivity", "epitope_species", "epitope_gene", "database", "tumor")
+# --- T-cell states and palettes as in script-expanding-phenotype.Rmd ---
+monaco_cd4 <- c("Naive CD4 T cells" = "Naive", "Follicular helper T cells" = "Tfh", "Th1 cells" = "Th1",
+                "Th1/Th17 cells" = "Th1/Th17", "Th17 cells" = "Th17", "Th2 cells" = "Th2",
+                "T regulatory cells" = "Treg", "Terminal effector CD4 T cells" = "TEMRA")
+state_palette <- list(
+  CD4 = c(Naive = "#E5E5E5", Tfh = "#7FB5EA", Th1 = "#3E86D1", "Th1/Th17" = "#0E5E57", Th17 = "#4C9A43",
+          Th2 = "#8CC97E", Treg = "#6A4C9C", TEMRA = "#1C2A4A"),
+  CD8 = c(NaiveLike = "#E5E5E5", CM = "#F0AB55", EM = "#CD632D", TEMRA = "#813450", TEX = "#492107", MAIT = "#D37DB8")
+)
+state_levels <- lapply(state_palette, names)
+```
+
+# single-cell data
+
+```{r, warning=FALSE}
+load_meta <- function(file, lineage) {
+  obj <- readRDS(file.path(int_dir, file))
+  md <- obj@meta.data %>% rownames_to_column("cell") %>%
+    mutate(lineage = lineage, time = as.character(time), TCRb = as.character(TCRb)) %>%
+    dplyr::select(cell, lineage, time, sample, enrichment, TCRb, any_of(lib_cols)) %>%
+    mutate(across(any_of(lib_cols), as.character))
+  rm(obj); invisible(gc())
+  md
+}
+meta <- bind_rows(load_meta("cd4_int.rds", "CD4"), load_meta("cd8_int.rds", "CD8"))
+stopifnot(all(lib_cols %in% colnames(meta)))
+annot <- fread(annotation_file) %>% dplyr::select(cell, lineage, monaco, projectils)
+meta <- meta %>%
+  left_join(annot, by = c("cell", "lineage")) %>%
+  mutate(state = ifelse(lineage == "CD4", unname(monaco_cd4[monaco]), sub("^CD8\\.", "", projectils)),
+         n_trb = ifelse(is.na(TCRb) | TCRb == "", 0L, lengths(strsplit(TCRb, ";", fixed = TRUE))),
+         clonotype = ifelse(n_trb == 1, TCRb, NA_character_))
+stopifnot(!anyNA(meta$state), all(meta$time %in% time_points),
+          all(mapply(function(s, l) s %in% state_levels[[l]], meta$state, meta$lineage)))
+print(table(meta$lineage, meta$time))
+```
+
+# persistent clonotypes
+
+```{r}
+clone_tp <- meta %>% filter(!is.na(clonotype)) %>% dplyr::count(lineage, clonotype, time) %>%
+  pivot_wider(names_from = time, values_from = n, values_fill = 0) %>%
+  dplyr::select(lineage, clonotype, all_of(time_points))
+both_lineages <- intersect(clone_tp$clonotype[clone_tp$lineage == "CD4"], clone_tp$clonotype[clone_tp$lineage == "CD8"])
+persistent <- clone_tp %>%
+  filter(if_all(all_of(time_points), ~ .x > 0), !clonotype %in% both_lineages) %>%
+  mutate(total = pre + post1 + post2 + post6) %>% arrange(lineage, -total)
+cat("Clonotypes in both lineages (left out):", length(both_lineages), "\n")
+print(persistent %>% group_by(lineage) %>%
+        summarise(clonotypes = n(), cells = sum(total), across(all_of(time_points), sum)) %>% as.data.frame())
+meta <- meta %>% mutate(persistent = paste(lineage, clonotype) %in% paste(persistent$lineage, persistent$clonotype))
+write.table(persistent, file.path(tab_dir, "persistent_clonotypes.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+```
+
+# library annotation
+
+TCR-library IDs (cells per ID) and reactivity of every persistent clone.
+
+```{r}
+split_values <- function(x) sort(unique(trimws(unlist(strsplit(na.omit(x), ";", fixed = TRUE)))))
+lib_clone <- meta %>% filter(persistent) %>% group_by(lineage, clonotype) %>%
+  summarise(cells = n(),
+            library_ids = { t <- sort(table(matched_ID), decreasing = TRUE)
+                            if (length(t)) paste0(names(t), " (", t, ")", collapse = "; ") else NA_character_ },
+            main_id = { t <- sort(table(matched_ID), decreasing = TRUE); if (length(t)) names(t)[1] else NA_character_ },
+            reactivity = paste(split_values(reactivity), collapse = ";"),
+            epitope = paste(split_values(epitope_gene), collapse = ";"),
+            database = paste(split_values(database), collapse = ";"),
+            tumor = paste(split_values(tumor), collapse = ";"), .groups = "drop") %>%
+  mutate(across(c(reactivity, epitope, database, tumor), ~ na_if(.x, "")))
+print(lib_clone %>% group_by(lineage) %>%
+        summarise(clones = n(), with_library_id = sum(!is.na(main_id)), tumor_reactive = sum(grepl("Yes", reactivity)),
+                  auto_reactive = sum(grepl("Auto", reactivity)), viral = sum(grepl("CMV|EBV", reactivity)),
+                  in_tumor = sum(grepl("yes", tumor))) %>% as.data.frame())
+write.table(lib_clone, file.path(tab_dir, "persistent_library_annotation.tsv"), sep = "\t", quote = FALSE,
+            row.names = FALSE)
+```
+
+# state change per clone
+
+```{r}
+comp_clone <- meta %>% filter(persistent) %>% dplyr::count(lineage, clonotype, time, state) %>%
+  group_by(lineage, clonotype, time) %>% mutate(frac = n / sum(n), n_time = sum(n)) %>% ungroup()
+write.table(comp_clone, file.path(tab_dir, "persistent_state_composition.tsv"), sep = "\t", quote = FALSE,
+            row.names = FALSE)
+fmt_comp <- function(f) paste(sprintf("%s %.0f", names(f)[f > 0], 100 * f[f > 0]), collapse = " | ")
+# --- Every persistent clone vs pre at each post timepoint ---
+change <- comp_clone %>% group_by(lineage, clonotype) %>% group_modify(function(d, k) {
+  lv <- state_levels[[k$lineage]]
+  share <- function(t) { x <- d %>% filter(time == t); v <- setNames(x$frac[match(lv, x$state)], lv); v[is.na(v)] <- 0; v }
+  n_at <- function(t) sum(d$n[d$time == t])
+  f_pre <- share("pre")
+  bind_rows(lapply(post_times, function(t) {
+    f_post <- share(t); df <- f_post - f_pre
+    tibble(contrast = t, n_pre = n_at("pre"), n_post = n_at(t), state_change = 0.5 * sum(abs(df)),
+           state_from = names(which.min(df)), state_to = names(which.max(df)),
+           comp_pre = fmt_comp(f_pre), comp_post = fmt_comp(f_post))
+  }))
+}) %>% ungroup()
+write.table(change, file.path(tab_dir, "persistent_state_change.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+examples <- change %>%
+  filter(n_pre >= min_cells_example, n_post >= min_cells_example) %>%
+  group_by(lineage, clonotype) %>% slice_max(state_change, n = 1, with_ties = FALSE) %>% ungroup() %>%
+  arrange(-state_change) %>%
+  left_join(lib_clone %>% dplyr::select(lineage, clonotype, main_id, library_ids, reactivity, epitope, database, tumor),
+            by = c("lineage", "clonotype"))
+cat("Clones with >=", min_cells_example, "cells at pre and at a post timepoint:\n")
+print(examples %>% dplyr::count(lineage) %>% as.data.frame())
+options(width = 220)
+print(examples %>% slice_head(n = 15) %>% mutate(state_change = round(state_change, 2)) %>%
+        dplyr::select(lineage, clonotype, contrast, n_pre, n_post, state_change, comp_pre, comp_post, main_id, reactivity) %>%
+        as.data.frame())
+examples <- examples %>% slice_head(n = n_examples)
+write.table(examples, file.path(tab_dir, "example_clones.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+```
+
+# figures
+
+State composition per timepoint (palettes of script-expanding-phenotype.Rmd). Numbers above the bars: cells. Example clones: subtitle = library
+ID and reactivity, and the largest change with its timepoint.
+
+```{r, fig.width=4.6, fig.height=2.6}
+theme_k <- theme_classic(base_size = 8) +
+  theme(plot.title = element_text(size = 7, face = "bold", hjust = 0.5),
+        plot.subtitle = element_text(size = 6.2, hjust = 0.5, colour = "grey30", lineheight = 1.1),
+        axis.text.x = element_text(angle = 45, hjust = 1), legend.key.size = unit(0.28, "cm"),
+        legend.title = element_text(size = 7), legend.text = element_text(size = 6.5), aspect.ratio = 1)
+comp_bar <- function(d, l, title, subtitle, y_title = NULL) {
+  d <- d %>% mutate(state = factor(state, levels = state_levels[[l]]), time = factor(time, levels = time_points)) %>%
+    group_by(time) %>% mutate(frac = n / sum(n)) %>% ungroup()
+  lab <- d %>% group_by(time) %>% summarise(n = sum(n), .groups = "drop")
+  # --- show.legend = TRUE draws the keys of unused states too, so the legends of all panels match and merge ---
+  p <- ggplot(d, aes(time, frac, fill = state)) +
+    geom_col(width = 0.78, colour = "white", linewidth = 0.25, show.legend = TRUE) +
+    geom_text(data = lab, aes(time, 1.05, label = n), inherit.aes = FALSE, size = 1.9, colour = "grey35") +
+    scale_fill_manual(values = state_palette[[l]], limits = state_levels[[l]], name = paste0(l, "+ state"), drop = FALSE) +
+    scale_x_discrete(labels = time_titles) +
+    scale_y_continuous(labels = function(x) 100 * x, breaks = c(0, 0.5, 1), limits = c(0, 1.1), expand = c(0, 0)) +
+    labs(title = title, subtitle = subtitle, x = NULL, y = y_title) +
+    theme_k
+  if (is.null(y_title)) p <- p + theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+  p
+}
+# --- All persistent clones pooled, CD4+ | CD8+ ---
+n_clones <- table(persistent$lineage)
+pool <- lapply(setNames(lineages, lineages), function(l) {
+  comp_bar(meta %>% filter(persistent, lineage == l) %>% dplyr::count(time, state), l, paste("All persistent", l),
+           paste(n_clones[[l]], "clones"), y_title = paste0(l, "+ cells (%)"))
+})
+p_pool <- pool$CD4 | pool$CD8
+p_pool
+```
+
+```{r, fig.width=5.2, fig.height=4.6}
+reactivity_label <- function(x) {
+  if (is.na(x)) return(NULL)
+  v <- strsplit(x, ";", fixed = TRUE)[[1]]
+  v <- dplyr::recode(v, Yes = "tumor-reactive", No = "not reactive", "Auto-reactive" = "auto-reactive")
+  paste(v, collapse = ", ")
+}
+p_ex <- lapply(seq_len(nrow(examples)), function(i) {
+  e <- examples[i, ]; l <- e$lineage
+  line1 <- paste(c(coalesce(e$main_id, "no library ID"), reactivity_label(e$reactivity)), collapse = " · ")
+  line2 <- paste0(e$state_from, " → ", e$state_to, " (", time_titles[[e$contrast]], ")")
+  comp_bar(meta %>% filter(lineage == l, clonotype == e$clonotype) %>% dplyr::count(time, state), l,
+           sub("_.*", "", e$clonotype), paste(line1, line2, sep = "\n"),
+           y_title = if ((i - 1) %% 3 == 0) paste0(l, "+ cells (%)") else NULL)
+})
+p_examples <- wrap_plots(p_ex, ncol = 3) + plot_layout(guides = "collect")
+p_examples
+```
+
+# save
+
+```{r}
+plots_list <- list(persistent_state_pooled = p_pool, persistent_state_examples = p_examples)
+plot_sizes <- list(persistent_state_pooled = c(4.6, 2.6), persistent_state_examples = c(5.2, 1.6 + 1.5 * ceiling(nrow(examples) / 3)))
+for (i in names(plots_list)) {
+  out <- file.path(fig_dir, paste0(i, ".pdf"))
+  ggsave(out, plots_list[[i]], device = grDevices::cairo_pdf, family = plot_font, width = plot_sizes[[i]][1],
+         height = plot_sizes[[i]][2], units = "in", limitsize = FALSE)
+  message("Saved: ", out)
+}
+sessionInfo()
+```

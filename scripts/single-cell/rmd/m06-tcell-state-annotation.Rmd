@@ -1,0 +1,185 @@
+---
+title: "m06-tcell-state-annotation"
+author: "Endika Prieto <endikaprieto@vhio.net>"
+date: "2026-12-11"
+output: html_document
+---
+
+T-cell state of every CD4+ and CD8+ T cell with a blood reference, read by
+`scripts/long-tracking/script-expanding-phenotype.Rmd` (T-cell state barplot and UMAPs) and
+`scripts/long-tracking/script-long-pheno-shifts.Rmd`. Those scripts use the Monaco state
+for CD4+ cells and keeps ProjecTILs for CD8+ cells (user choice, 2026-12-11: finer CD8 states); the CD8
+Monaco labels here are a check.
+
+Why: the ProjecTILs references of m02 were built from tumor-infiltrating T cells. The CD4 one has no central or
+effector memory state, so non-cytotoxic memory CD4+ cells of blood (most cells of the expanding clonotypes) fall into
+`CD4.NaiveLike`.
+
+Annotator: SingleR with the Monaco immune reference (celldex `MonacoImmuneData`, `label.fine`; RNA-seq of sorted blood
+populations, Monaco et al., Cell Rep 2019). The reference is restricted to the populations possible in each gated
+compartment. The cells carry an αβ TRB, so the γδ, NK and other non-T labels of the full reference are left out
+(with the full reference, 10 % of the CD8+ cells were called γδ).
+
+- CD4+: naive, Th1, Th1/Th17, Th17, Th2, Tfh, Treg, terminal effector (TEMRA).
+- CD8+: naive, central memory, effector memory, terminal effector (TEMRA), MAIT.
+
+Independent checks, not used downstream:
+
+- ProjecTILs `functional.cluster` (m02).
+- Azimuth human PBMC reference 1.0.0, `celltype.l2` (Hao et al., Cell 2021; CITE-seq-defined naive, TCM, TEM). Files
+  are in `setup/refs/azimuth-pbmc-1.0.0/` (Zenodo 4546839; `ref.Rds` md5 2027aced399227cf0154b92a1eaa9555,
+  `idx.annoy` md5 351a7aa13772e410e76d368a247f922d).
+  - The Azimuth mapping is run with Seurat alone, as `Azimuth::RunAzimuth` does it: query SCTransform with the
+    reference model, `FindTransferAnchors` on `refDR`, then `TransferData`. The Azimuth package is not installed.
+  - Seurat 5.3 `FindTransferAnchors` reads `reference[["SCT"]]`, so the reference assay `refAssay` is renamed `SCT`
+    (only the name changes).
+
+UMAP coordinates: the `umap` reduction of the m02 objects (the one m03 draws).
+
+```
+cd /mnt/bioinfnas/immuno/eprieto/analyses/vhio136
+scripts/run-rmd.sh -J m06 scripts/single-cell/rmd/m06-tcell-state-annotation.Rmd
+```
+
+# setup
+
+```{r setup, message=FALSE, warning=FALSE}
+setup_dir <- normalizePath("../setup", mustWork = TRUE)
+source(file.path(setup_dir, "setup.R"))
+suppressPackageStartupMessages({
+  library(SingleR)
+  library(celldex)
+  library(BiocParallel)
+})
+out_dir <- file.path(project_dir, "results", "single-cell", "integrated", "tcell-state-annotation")
+fig_dir <- file.path(out_dir, "figures")
+tab_dir <- file.path(out_dir, "tables")
+for (d in c(fig_dir, tab_dir)) dir.create(d, recursive = TRUE, showWarnings = FALSE)
+int_dir <- file.path(datapath, "integrated", "seurat")
+ref_dir <- file.path(setup_dir, "refs", "azimuth-pbmc-1.0.0")
+n_cores <- 8
+# --- Monaco populations possible in each compartment ---
+monaco_labels <- list(
+  CD4 = c("Naive CD4 T cells", "Th1 cells", "Th1/Th17 cells", "Th17 cells", "Th2 cells", "Follicular helper T cells",
+          "T regulatory cells", "Terminal effector CD4 T cells"),
+  CD8 = c("Naive CD8 T cells", "Central memory CD8 T cells", "Effector memory CD8 T cells",
+          "Terminal effector CD8 T cells", "MAIT cells")
+)
+markers_qc <- c("CCR7", "SELL", "LEF1", "TCF7", "IL7R", "CD27", "CD28", "FAS", "CXCR3", "CCR6", "KLRB1", "RORC",
+                "TBX21", "GATA3", "CCR4", "CXCR5", "PDCD1", "FOXP3", "IL2RA", "GZMK", "GZMA", "GZMB", "GZMH", "GNLY",
+                "NKG7", "SLC4A10")
+```
+
+# references
+
+```{r}
+monaco <- MonacoImmuneData()
+stopifnot(all(unlist(monaco_labels) %in% monaco$label.fine))
+monaco_ref <- lapply(monaco_labels, function(l) monaco[, monaco$label.fine %in% l])
+print(lapply(monaco_ref, function(r) table(r$label.fine)))
+stopifnot(tools::md5sum(file.path(ref_dir, "ref.Rds")) == "2027aced399227cf0154b92a1eaa9555",
+          tools::md5sum(file.path(ref_dir, "idx.annoy")) == "351a7aa13772e410e76d368a247f922d")
+ref <- UpdateSeuratObject(readRDS(file.path(ref_dir, "ref.Rds")))
+ref[["refdr.annoy.neighbors"]] <- Seurat:::LoadAnnoyIndex(object = ref[["refdr.annoy.neighbors"]],
+                                                          file = file.path(ref_dir, "idx.annoy"))
+ref <- RenameAssays(ref, refAssay = "SCT")
+DefaultAssay(ref) <- "SCT"
+ref_model <- slot(ref[["SCT"]], "SCTModel.list")[["refmodel"]]
+ref_features <- rownames(Loadings(ref[["refDR"]]))
+```
+
+# annotation
+
+```{r}
+annotate_lineage <- function(file, lineage) {
+  obj <- readRDS(file.path(int_dir, file))
+  umap <- Embeddings(obj, reduction = "umap")
+  DefaultAssay(obj) <- "RNA"
+  for (a in setdiff(Assays(obj), "RNA")) obj[[a]] <- NULL
+  if (length(Layers(obj[["RNA"]], search = "counts")) > 1) obj <- JoinLayers(obj, assay = "RNA")
+  obj <- NormalizeData(obj, verbose = FALSE)
+  stopifnot(identical(rownames(umap), colnames(obj)))
+  # --- SingleR + Monaco, restricted to the compartment ---
+  sr <- SingleR(test = LayerData(obj, assay = "RNA", layer = "data"), ref = monaco_ref[[lineage]],
+                labels = monaco_ref[[lineage]]$label.fine, BPPARAM = MulticoreParam(n_cores))
+  # --- Azimuth (check) ---
+  q <- SCTransform(obj, assay = "RNA", new.assay.name = "SCT", residual.features = rownames(ref[["SCT"]]),
+                   reference.SCT.model = ref_model, ncells = 2000, n_genes = 2000, do.correct.umi = FALSE,
+                   do.scale = FALSE, do.center = TRUE, verbose = FALSE)
+  feats <- intersect(ref_features, rownames(q[["SCT"]]))
+  anchors <- FindTransferAnchors(reference = ref, query = q, k.filter = NA, reference.neighbors = "refdr.annoy.neighbors",
+                                 reference.assay = "SCT", query.assay = "SCT", reference.reduction = "refDR",
+                                 normalization.method = "SCT", features = feats, dims = 1:50, n.trees = 20,
+                                 mapping.score.k = 100, verbose = FALSE)
+  q <- TransferData(reference = ref, query = q, query.assay = "SCT", dims = 1:50, anchorset = anchors,
+                    refdata = list(celltype.l2 = ref$celltype.l2), n.trees = 20, store.weights = FALSE, verbose = FALSE)
+  stopifnot(identical(rownames(sr), colnames(obj)), identical(colnames(q), colnames(obj)))
+  ann <- tibble(cell = colnames(obj), lineage = lineage,
+                umap_1 = umap[, 1], umap_2 = umap[, 2],
+                monaco = sr$labels, monaco_pruned = sr$pruned.labels,
+                projectils = obj$functional.cluster,
+                azimuth_l2 = q$predicted.celltype.l2, azimuth_l2_score = q$predicted.celltype.l2.score)
+  genes <- intersect(markers_qc, rownames(obj))
+  expr <- as_tibble(as.matrix(t(LayerData(obj, assay = "RNA", layer = "data")[genes, , drop = FALSE])))
+  list(ann = ann, expr = bind_cols(ann %>% dplyr::select(cell), expr))
+}
+res <- list(CD4 = annotate_lineage("cd4_int.rds", "CD4"), CD8 = annotate_lineage("cd8_int.rds", "CD8"))
+ann <- bind_rows(lapply(res, `[[`, "ann"))
+fwrite(ann, file.path(tab_dir, "cell_annotation.tsv.gz"), sep = "\t")
+for (l in names(res)) {
+  a <- ann %>% filter(lineage == l)
+  cat("\n==", l, "Monaco (restricted)\n"); print(sort(table(a$monaco), decreasing = TRUE))
+  cat("Pruned by SingleR (low-confidence):", sum(is.na(a$monaco_pruned)), "of", nrow(a), "\n")
+}
+```
+
+# checks
+
+Agreement with the other annotators (row-normalized) and marker expression per Monaco label.
+
+```{r}
+cross_tab <- function(l, a) {
+  ann %>% filter(lineage == l, !is.na(.data[[a]])) %>%
+    dplyr::count(row = .data[[a]], col = monaco) %>%
+    group_by(row) %>% mutate(pct = 100 * n / sum(n), n_row = sum(n)) %>% ungroup() %>%
+    mutate(lineage = l, row_annot = a)
+}
+crosses <- bind_rows(lapply(c("CD4", "CD8"), function(l) bind_rows(cross_tab(l, "projectils"), cross_tab(l, "azimuth_l2"))))
+fwrite(crosses, file.path(tab_dir, "annotation_agreement.tsv"), sep = "\t")
+heat <- function(df, title) {
+  df <- df %>% mutate(row_label = paste0(row, " (", n_row, ")"), col = sub(" T cells$| cells$", "", col))
+  ggplot(df, aes(x = col, y = row_label, fill = pct)) +
+    geom_tile(colour = "white", linewidth = 0.3) +
+    geom_text(aes(label = ifelse(pct >= 5, round(pct), "")), size = 2.2) +
+    scale_fill_gradient(low = "white", high = "#3C5488", limits = c(0, 100), name = "% of row") +
+    labs(x = "Monaco (SingleR)", y = NULL, title = title) +
+    theme_classic(base_size = 8) +
+    theme(axis.text = element_text(colour = "black", size = 7), axis.text.x = element_text(angle = 45, hjust = 1),
+          axis.line = element_blank(), axis.ticks = element_blank(), plot.title = element_text(size = 9, hjust = 0.5),
+          legend.key.size = unit(0.3, "cm"))
+}
+p_agree <- wrap_plots(lapply(c("CD4", "CD8"), function(l) {
+  heat(crosses %>% filter(lineage == l, row_annot == "projectils"), paste(l, ": ProjecTILs vs Monaco")) |
+    heat(crosses %>% filter(lineage == l, row_annot == "azimuth_l2"), paste(l, ": Azimuth l2 vs Monaco"))
+}), ncol = 1)
+expr_all <- bind_rows(lapply(res, `[[`, "expr")) %>% inner_join(ann %>% dplyr::select(cell, lineage, monaco), by = "cell")
+dot_df <- expr_all %>%
+  pivot_longer(any_of(markers_qc), names_to = "gene", values_to = "value") %>%
+  group_by(lineage, monaco, gene) %>%
+  summarise(mean = mean(value), pct = 100 * mean(value > 0), n_cells = n(), .groups = "drop") %>%
+  group_by(lineage, gene) %>% mutate(z = as.numeric(scale(mean)), z = ifelse(is.na(z), 0, z)) %>% ungroup() %>%
+  mutate(gene = factor(gene, levels = rev(markers_qc)),
+         label = paste0(sub(" T cells$| cells$", "", monaco), " (", n_cells, ")"))
+p_markers <- ggplot(dot_df, aes(x = label, y = gene)) +
+  geom_point(aes(size = pct, fill = pmax(pmin(z, 1.5), -1.5)), shape = 21, colour = "grey30", stroke = 0.2) +
+  facet_wrap(~ lineage, scales = "free_x") +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", limits = c(-1.5, 1.5), name = "Scaled\nexpression") +
+  scale_size_area(max_size = 3.5, limits = c(0, 100), name = "% cells") +
+  labs(x = "Monaco label (cells)", y = NULL, title = "Markers per Monaco label") +
+  theme_classic(base_size = 8) +
+  theme(axis.text = element_text(colour = "black", size = 7), axis.text.y = element_text(face = "italic"),
+        axis.text.x = element_text(angle = 45, hjust = 1), strip.background = element_blank(),
+        plot.title = element_text(size = 9, hjust = 0.5), legend.key.size = unit(0.3, "cm"))
+ggsave(file.path(fig_dir, "annotation_agreement.pdf"), p_agree, device = grDevices::cairo_pdf, family = plot_font, width = 12, height = 10)
+ggsave(file.path(fig_dir, "markers_per_monaco_label.pdf"), p_markers, device = grDevices::cairo_pdf, family = plot_font, width = 8, height = 6)
+```

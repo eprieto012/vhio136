@@ -34,6 +34,9 @@ REPRO_NCORES <- as.integer(Sys.getenv("SLURM_CPUS_PER_TASK", "25"))  # threads f
 RNGkind("L'Ecuyer-CMRG")
 set.seed(SEED)
 
+# --- Figure font (Arial) ---
+source(file.path(setup_dir, "plot-font.R"))
+
 # --- Configure Python environment and verify MAGIC availability ---
 library(reticulate)
 reticulate::use_python(

@@ -19,6 +19,7 @@ suppressPackageStartupMessages({
 })
 setup_dir <- normalizePath("../setup", mustWork = TRUE)
 project_dir <- normalizePath(file.path(setup_dir, ".."), mustWork = TRUE)
+source(file.path(setup_dir, "plot-font.R"))
 results_dir <- file.path(project_dir, "results", "tcr-library")
 edger_dir <- file.path(results_dir, "edger")
 plot_list <- list()

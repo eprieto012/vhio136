@@ -9,7 +9,7 @@ The analysis has four steps:
 1. **Tracking the TCR repertoire over time** (section 4). We follow each T-cell clonotype (the T cells that share one TCR) in blood at 12 timepoints and in the baseline tumor biopsy, and measure how T-cell phenotypes change by flow cytometry. From these data and the single-cell TCRs of two early timepoints (pre-treatment and post2, day 42), we chose 1,001 TCRs to test: clonotypes that were abundant, expanding over time, shared with the tumor, or found in the PD-1<sup>hi</sup> T cells. The reason each TCR was chosen, and the result of its test, are listed in `resources/tcr-library/TCR-lib-VHIO136-annotated.txt`.
 2. **Screening the TCR library** (section 5). The 1,001 TCRs are introduced into T cells from healthy donors, which are then co-cultured with the patient's own tumor cell line. T cells that recognize the tumor turn on the activation marker 4-1BB and are sorted. A TCR is called reactive when it is enriched in the 4-1BB+ cells compared with the 4-1BB− cells. The same screen is run against an irrelevant tumor cell line (specificity control) and against B cells that present the targets of the positive-control TCRs included in the library (positive control). Pipeline: sequencing reads → counts per TCR → differential enrichment with edgeR → volcano plots.
 3. **Single-cell analysis** (section 6). We process and integrate the single-cell RNA and TCR data of four timepoints: pre-treatment and post2, sequenced by RootPath (`rootpath`), and post1 (day 14) and post6 (day 140), sequenced in-house (`vhio`). Matching each cell's TCR to the screening results tells us which cells are tumor-reactive, so we can follow them over time and describe their gene-expression states. We then derive gene signatures that change with time and test whether they also identify tumor-reactive T cells in an independent cohort (Yossef et al.).
-4. **Combining bulk and single-cell data** (section 7). We draw the blood frequency of each tumor-reactive clonotype over time, colored by its single-cell phenotype, to show which clonotypes expand, persist or disappear during treatment and how their state changes.
+4. **Combining bulk and single-cell data** (section 7). We describe the cells of the clonotypes that expand in blood after treatment (lineage, T-cell state, genes) and follow the T-cell state of the clonotypes present at all four single-cell timepoints.
 
 ```
 1. long-tracking   script-bulk-tcrb ──────────────────┐
@@ -21,9 +21,12 @@ The analysis has four steps:
                                                                                          │
 3. single-cell     m01-rootpath ─┐                                                       │
                    m01-vhio ─────┴─► m02 ◄───────────────────────────────────────────────┘
-                                     └─► m03 ─┬─► m04 ─► m05 ◄── m01-yossef
-                                              │
-4. integration                                └─► script-bulk-sc-phenotype
+                                     ├─► m03 ───► m04 ─► m05 ◄── m01-yossef
+                                     │
+                                     └─► m06 ─────────────────┐
+                                                              │
+4. integration                                                ├─► script-expanding-phenotype (+ script-bulk-tcrb functions, m04 signatures)
+                                                              └─► script-long-pheno-shifts
 ```
 
 The computational environment is fully pinned:
@@ -44,20 +47,22 @@ vhio136/
 │   ├── long-tracking/                     # longitudinal PBL follow-up (sections 4 and 7)
 │   │   ├── script-bulk-tcrb.Rmd           # bulk TCRβ repertoire
 │   │   ├── script-flow-phenotype.Rmd      # flow-cytometry phenotyping
-│   │   └── script-bulk-sc-phenotype.Rmd   # bulk trajectories colored by single-cell phenotype
+│   │   ├── script-expanding-phenotype.Rmd # single-cell description of the expanding clonotypes
+│   │   └── script-long-pheno-shifts.Rmd   # T-cell state over time of the clonotypes present at all sc timepoints
 │   ├── tcr-library/                       # TCR library screen (section 5)
 │   │   ├── hits/                          # FASTQ → counts per library construct (align_sample.py, run-hits.sh)
 │   │   └── rmd/                           # counts → edgeR hit calling and volcano plots
 │   └── single-cell/                       # single-cell analysis (section 6)
 │       ├── cellranger/                    # Cell Ranger multi: vhio136/ (rootpath + vhio), yossef-cohort/ (FASTQ → data/)
-│       └── rmd/                           # R Markdown analyses (m01 → m05)
-├── setup/                                 # setup.R (paths, seeds, threads, Python), libraries.R, colors.R, functions*.R
+│       └── rmd/                           # R Markdown analyses (m01 → m06)
+├── setup/                                 # setup.R (paths, seeds, threads, Python), libraries.R, colors.R, plot-font.R, functions*.R
 │   ├── env-lock/                          # conda/pip locks: R base, MAGIC (Python) and TCR library alignment tools
-│   └── refs/                              # ProjecTILs reference maps (not tracked, see section 2)
+│   ├── fonts/                             # Arimo (metric-compatible with Arial) and its fontconfig file, so every node draws the same font
+│   └── refs/                              # ProjecTILs reference maps and Azimuth PBMC reference (not tracked, see section 2)
 ├── renv-vhio136/                          # renv project: renv.lock, activate.R, settings.json
 ├── resources/                             # reference tables and flow-cytometry exports (tracked, see section 2)
 ├── data/                                  # sequencing-derived input data (not tracked, see section 2)
-├── results/                               # outputs (not tracked; created by run-rmd.sh)
+├── results/                               # outputs (not tracked, except figure-map.tsv; created by run-rmd.sh)
 └── logs/                                  # SLURM logs (not tracked; created by run-rmd.sh)
 ```
 
@@ -155,7 +160,8 @@ Sequencing-derived input data, not tracked in git:
 ```
 data/
 ├── bulk-tcrb/                  # bulk TCRβ repertoires (Adaptive)
-│   ├── blood/d<day>.tsv         # PBLs, one file per timepoint (script-bulk-tcrb, m03 Fig. 3f; every .tsv here is read as a timepoint)
+│   ├── blood/d<day>.tsv         # PBLs, one file per timepoint (script-bulk-tcrb, m03 tumor-reactive ID trajectories; every .tsv here is read as a timepoint)
+│   ├── healthy/hd<id>/d<day>.tsv   # PBLs of 5 healthy donors (hd106, hd159, hd196, hd197, hd199), healthy-donor control (script-bulk-tcrb)
 │   └── tumor/p136-Tfrozen_TCRB_in_frame.tsv   # tumor biopsy (script-bulk-tcrb, m02)
 └── single-cell/                # Cell Ranger outputs
     ├── rootpath/<sample>/      # 8 libraries: pre_*/post2_d42_* (bulk1-3, pd1)
@@ -192,7 +198,7 @@ resources/
     └── yossef-reactive-tcrs.tsv                   # reactive TCRs reported by Yossef et al. (only reactive TCRs; patients with data in single-cell/yossef-cohort/) (m01-yossef)
 ```
 
-ProjecTILs human reference maps (`CD4T_human_ref_v1.rds`, `CD8T_human_ref_v1.rds`) must be placed in `setup/refs/` before running `m01-data-load-yossef` (CD8T) and `m02` (CD4T, CD8T). They are not downloaded automatically: `m02` stops if they are missing. Get them from the [ProjecTILs reference atlases](https://github.com/carmonalab/ProjecTILs#reference-atlases).
+ProjecTILs human reference maps (`CD4T_human_ref_v1.rds`, `CD8T_human_ref_v1.rds`) must be placed in `setup/refs/` before running `m01-data-load-yossef` (CD8T) and `m02` (CD4T, CD8T). They are not downloaded automatically: `m02` stops if they are missing. Get them from the [ProjecTILs reference atlases](https://github.com/carmonalab/ProjecTILs#reference-atlases). `m06-tcell-state-annotation.Rmd` uses the Monaco immune reference from `celldex` (`MonacoImmuneData()`, fetched to the ExperimentHub cache on first use) and, as a check, the Azimuth human PBMC reference 1.0.0 (`ref.Rds`, `idx.annoy`; [Zenodo 4546839](https://zenodo.org/records/4546839)) in `setup/refs/azimuth-pbmc-1.0.0/`; the script checks their md5.
 
 ## 3. Running the R Markdown scripts
 
@@ -211,9 +217,9 @@ Options before the `.Rmd` go to `sbatch`; the default is 25 CPUs and 100 GB, exc
 Each job is submitted on its own, so wait for a step to finish before starting the next one. Times are those of our last full run (25 CPUs).
 
 ```bash
-# 1. Longitudinal follow-up (section 4)                                    ~3 min each
-scripts/run-rmd.sh -J long_tracking scripts/long-tracking/script-bulk-tcrb.Rmd
-scripts/run-rmd.sh -J flow_pheno    scripts/long-tracking/script-flow-phenotype.Rmd
+# 1. Longitudinal follow-up (section 4)
+scripts/run-rmd.sh -J long_tracking scripts/long-tracking/script-bulk-tcrb.Rmd      # ~6 min
+scripts/run-rmd.sh -J flow_pheno    scripts/long-tracking/script-flow-phenotype.Rmd # ~3 min
 
 # 2. TCR library screen (section 5)                                        ~10 min per sample (30 CPUs)
 export RAW_DIR=/path/to/fastq
@@ -230,16 +236,18 @@ scripts/run-rmd.sh -J m02 --mem=200gb scripts/single-cell/rmd/m02-data-integrati
 scripts/run-rmd.sh -J m03 scripts/single-cell/rmd/m03-plots-analyses.Rmd                       # ~3 min
 scripts/run-rmd.sh -J m04 scripts/single-cell/rmd/m04-signatures.Rmd                           # ~6 min
 scripts/run-rmd.sh -J m05 scripts/single-cell/rmd/m05-signatures-yossef.Rmd                    # ~3 min
+scripts/run-rmd.sh -J m06 scripts/single-cell/rmd/m06-tcell-state-annotation.Rmd               # ~9 min
 
-# 4. Bulk × single-cell integration (section 7)                            ~1 min
-scripts/run-rmd.sh -J bulk_sc_pheno scripts/long-tracking/script-bulk-sc-phenotype.Rmd
+# 4. Bulk × single-cell integration (section 7)
+scripts/run-rmd.sh -J expanding_pheno   scripts/long-tracking/script-expanding-phenotype.Rmd   # ~7 min
+scripts/run-rmd.sh -J long_pheno_shifts scripts/long-tracking/script-long-pheno-shifts.Rmd     # ~3 min
 ```
 
 ## 4. Longitudinal follow-up of PBLs
 
 ### 4.1 Bulk TCRβ repertoire
 
-`script-bulk-tcrb.Rmd` follows the T-cell clonotypes in the patient's blood over the 12 sampled timepoints: which ones are shared with the tumor, which expand or appear, which have a known viral specificity (VDJdb), and how similar the repertoire is between timepoints. It also annotates each library TCR with why it was selected and the result of its test.
+`script-bulk-tcrb.Rmd` follows the T-cell clonotypes in the patient's blood over the 12 sampled timepoints: which ones are shared with the tumor, which expand or appear, which have a known viral specificity (VDJdb), and how similar the repertoire is between timepoints. As a control, it applies the same expansion criterion to 5 healthy donors sampled four times over a similar period, after subsampling every sample to the same number of templates. It also annotates each library TCR with why it was selected and the result of its test.
 
 ```bash
 scripts/run-rmd.sh -J long_tracking scripts/long-tracking/script-bulk-tcrb.Rmd
@@ -257,7 +265,7 @@ scripts/run-rmd.sh -J flow_pheno scripts/long-tracking/script-flow-phenotype.Rmd
 ```
 
 - **Inputs:** the FlowJo exports in `resources/flow-phenotype/`.
-- **Outputs:** 10 PDFs in `results/long-tracking/phenotype/`.
+- **Outputs:** 6 PDFs in `results/long-tracking/phenotype/`.
 
 ## 5. TCR library screen
 
@@ -306,42 +314,60 @@ Run the scripts in `scripts/single-cell/rmd/` in this order, as in section 3. Ou
 | 1b   | `m01-data-load-vhio.Rmd`     | QC and normalization of the in-house batch (post1, post6)               | `data/single-cell/vhio/`           |
 | 1c   | `m01-data-load-yossef.Rmd`   | QC and CD8+ annotation of the Yossef et al. cohort                      | `data/single-cell/yossef-cohort/`  |
 | 2    | `m02-data-integration.Rmd`   | integrates both batches; annotates cells with TCR reactivity            | 1a, 1b, the library annotation (4.1) |
-| 3    | `m03-plots-analyses.Rmd`     | manuscript figures (Fig. 3, S7–S9) and phenotype tables per clonotype  | 2                                    |
-| 4    | `m04-signatures.Rmd`         | derives the iTAG gene signatures                                        | 2                                    |
+| 3    | `m03-plots-analyses.Rmd`     | single-cell figure panels (UMAPs, alluvials, trajectories, pies, dotplot) | 2                                    |
+| 4    | `m04-signatures.Rmd`         | derives the iTAG gene signatures and the Venn diagram of their overlap across timepoints | 2                     |
 | 5    | `m05-signatures-yossef.Rmd`  | tests the iTAG signatures in the Yossef et al. cohort (AUC per patient) | 1c, 4                                |
+| 6    | `m06-tcell-state-annotation.Rmd` | T-cell state of every CD4+ and CD8+ cell with a blood reference (Monaco; ProjecTILs and Azimuth as checks) | 2                     |
 
 If you re-run `m02`, re-run `m04` afterwards (it adds the signature scores to the object `m02` writes). The CD8+ cluster names are set by hand in `m02`: if the integration changes, check them before running steps 3–5.
 
 ## 7. Bulk × single-cell integration
 
-`script-bulk-sc-phenotype.Rmd` draws the blood trajectories of the clonotypes colored by their single-cell phenotype. Run it last: it needs the tables written by `m03`.
+Run the scripts of this section last: they need the `m06` cell annotation (and `script-expanding-phenotype` the `m04` signatures).
+
+`script-expanding-phenotype.Rmd` describes the single-cell cells of the clonotypes that expand after treatment, in the bulk expansion waves of `script-bulk-tcrb` (d14, d42, the slow d14→d42 group and d140). It reports their T-cell state (CD4+: SingleR/Monaco; CD8+: ProjecTILs) and the genes that set the cells of each group apart from the non-expanding cells of the same lineage (Wilcoxon, robust when it holds with at most 10 cells per clonotype). Its figures: the share of CD4+ and CD8+ cells and clonotypes per group (`lineage_barplot.pdf`), the T-cell state UMAPs (`tcell_state_umap.pdf`) and barplots (`tcell_state_barplot.pdf`), one volcano per lineage and group (`volcano_by_group.pdf`), the genes that define each wave (`wave_genes_dotplot.pdf`), the published signature scores of each group against the non-expanding cells (`signature_scores.pdf`), and the comparison of the CD8+ waves with the iTAG tumor-reactive signatures of `m04`. For that comparison, the tumor-reactive cells are removed from the waves and the reference and the wave comparisons are redone. Two figures show the genes changed in the same direction on both sides: the fraction shared from each side (`signatures_waves_shared_fraction.pdf`) and an UpSet of the genes shared by each signature-wave pair (`signatures_waves_upset.pdf`).
 
 ```bash
-scripts/run-rmd.sh -J bulk_sc_pheno scripts/long-tracking/script-bulk-sc-phenotype.Rmd
+scripts/run-rmd.sh -J expanding_pheno scripts/long-tracking/script-expanding-phenotype.Rmd
 ```
 
-- **Inputs:** `data/bulk-tcrb/blood/` and the `m03` tables in `results/single-cell/integrated/phenotype-trajectories/tables/`.
-- **Outputs:** `results/long-tracking/phenotype-trajectories/` (`plots/`, `tables/`).
+- **Inputs:** `data/bulk-tcrb/blood/` (through the `script-bulk-tcrb` functions in `setup/functions-long-tracking.R`), the `m02` objects, the `m06` cell annotation and the `m04` signatures (`itag_signatures.rds`).
+- **Outputs:** `results/long-tracking/expanding-phenotype/` (`figures/`, `tables/`).
+
+`script-long-pheno-shifts.Rmd` follows the T-cell state of the clonotypes found at all four single-cell timepoints (bulk and PD1-sorted libraries of a timepoint pooled). It draws all of them pooled (CD4+ and CD8+) and the six clones whose state composition changes most from pre-treatment (at least 6 cells at pre and at the later timepoint; descriptive, no test). Each clone is labeled with its TCR-library ID and reactivity.
+
+```bash
+scripts/run-rmd.sh -J long_pheno_shifts scripts/long-tracking/script-long-pheno-shifts.Rmd
+```
+
+- **Inputs:** the `m02` objects and the `m06` cell annotation.
+- **Outputs:** `results/long-tracking/long-pheno-shifts/` (`figures/persistent_state_pooled.pdf`, `figures/persistent_state_examples.pdf`, `tables/`).
 
 ## Results
 
 ```
 results/
+├── figure-map.tsv                   # every figure panel: file, script, or external source
 ├── long-tracking/
 │   ├── repertoire/                  # bulk TCRβ figures (4.1)
 │   ├── phenotype/                   # flow-cytometry figures (4.2)
-│   └── phenotype-trajectories/      # bulk trajectories colored by single-cell phenotype (7)
+│   ├── expanding-phenotype/         # single-cell description of the expanding clonotypes (7)
+│   └── long-pheno-shifts/           # T-cell state over time of the clonotypes at all sc timepoints (7)
 ├── tcr-library/                     # screen counts, edgeR results and volcano plots (5)
 └── single-cell/                     # (6)
     ├── rootpath/, vhio/, yossef-cohort/   # Seurat objects and QC per batch (m01)
-    ├── integrated/                  # integrated objects, QC, manuscript figures, phenotype tables (m02, m03)
+    ├── integrated/                  # integrated objects and QC (m02), figure panels (m03, plots-manuscript/),
+    │                                #   T-cell state annotation (m06, tcell-state-annotation/)
     └── DEG-signatures/              # iTAG signatures (m04) and their performance in Yossef et al. (m05)
 ```
+
+`results/figure-map.tsv` lists every panel of the figures with the file and the script that make it. Figure numbers are only in this table: scripts, sections and file names are descriptive, so a new figure order only changes the table. Panels marked `external` were drawn outside R (schematics, FlowJo, validation heatmaps). The other plots in `results/` are quality controls (`qc`).
 
 ## Reproducibility notes
 
 - TCR library counts: re-running the alignment reproduces the counts except for 1–3 reads in a few constructs per sample, because fastp's UMI deduplication is not deterministic (tested on `Screen1_TCR_1`: 30–40 of 2,790 constructs differ by 1–3 reads).
 - Seeds are fixed in `setup/setup.R` (`SEED = 123`, `RNGkind("L'Ecuyer-CMRG")`) and in Python (NumPy, `random`).
+- Figures use Arial (`setup/plot-font.R`). The PDF device writes Arial (ArialMT, not embedded, shown by the PDF reader). The cairo device, used where the text has Greek letters, takes the font from fontconfig; Arial is not installed on our cluster, so `scripts/interactive-R.sh` points fontconfig to `setup/fonts/`, where Arimo (same character widths as Arial, SIL Open Font License) stands in for it on every node.
 - BLAS/OpenMP threads are limited to 1. Results should be identical on the same platform; small numerical differences (e.g. UMAP coordinates) are possible on different CPUs.
 - `renv.lock` records `future` 1.70.0 with `future.apply` 1.21.0, which declares `future >= 1.80.0`. This is the combination the analyses were run with and it loads correctly; it is kept on purpose.
 

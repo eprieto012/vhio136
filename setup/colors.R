@@ -54,14 +54,17 @@ clone_colors <- c(
   "Large (20 < X <= 100)" = "#F39B7F",
   "Hyperexpanded (100 < X <= 500)" = "#E64B35"
 )
+# --- CD8 ProjecTILs states: same colours as the CD8 state palette of script-expanding-phenotype.Rmd
+#     (2026-12-11), tier-matched to the CD4 Monaco palette. CD8.TPEX keeps its old colour: no cell of the CD8
+#     objects is TPEX ---
 phenotype_colors <- c(
-  "CD8.NaiveLike" = "gray80",
+  "CD8.NaiveLike" = "#E5E5E5",
   "CD4.NaiveLike" = "gray80",
-  "CD8.MAIT" = "#ADFF2F",
-  "CD8.CM" = "#f4c40f",
-  "CD8.EM" = "#FF69B4",
-  "CD8.TEMRA" = "#8A2BE2",
-  "CD8.TEX" = "black",
+  "CD8.MAIT" = "#D37DB8",
+  "CD8.CM" = "#F0AB55",
+  "CD8.EM" = "#CD632D",
+  "CD8.TEMRA" = "#813450",
+  "CD8.TEX" = "#492107",
   "CD8.TPEX" = "#fe9b60",
   "CD4.CTL_EOMES" = "#32CD32",
   "CD4.CTL_Exh" = "#4A4999",

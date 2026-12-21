@@ -18,11 +18,6 @@ plot_dir <- file.path(int_dir, "plots-manuscript")
 if (!dir.exists(plot_dir)) {
   dir.create(plot_dir, showWarnings = FALSE, recursive = TRUE)
 }
-traj_dir <- file.path(int_dir, "phenotype-trajectories")
-traj_plot_dir <- file.path(traj_dir, "plots")
-traj_table_dir <- file.path(traj_dir, "tables")
-dir.create(traj_plot_dir, showWarnings = FALSE, recursive = TRUE)
-dir.create(traj_table_dir, showWarnings = FALSE, recursive = TRUE)
 ```
 
 Tumor-reactive TCR colors
@@ -99,293 +94,9 @@ message("Number of TCRs tested in ", compartment, ": ", length(unique(unlist(str
 table(obj$reactivity, useNA = "ifany")
 ```
 
-## Signatures
-
-Heatmap IDs x timepoint.
-
-```{r}
-obj.sub <- obj
-obj.sub$reactive_id <- ifelse(obj.sub$reactivity == "Yes", obj.sub$matched_ID, NA)
-chosen_ids <- sort(unique(na.omit(obj.sub$reactive_id)))
-ucell_cols <- c(
-  "Oliveira_tumor_spec_TTE_UCell",
-  "Oliveira_tumor_spec_TAct_UCell",
-  "Oliveira_tumor_spec_TPE_UCell",
-  "Oliveira_tumor_spec_TProl_UCell",
-  "Oliveira_tumor_spec_TEM_UCell",
-  "Lowery_prior_ICB_UCell",
-  "Lowery_post_ICB_UCell",
-  "Yossef_NeoTCR_PBL_UCell",
-  "Hanada_UCell"
-)
-time_levels <- c("pre", "post1", "post2", "post6")
-df_tr <- obj.sub@meta.data %>%
-  filter(reactive_id %in% chosen_ids) %>%
-  select(reactive_id, time, all_of(ucell_cols)) %>%
-  pivot_longer(cols = all_of(ucell_cols), names_to = "signature", values_to = "score") %>%
-  group_by(reactive_id, time, signature) %>%
-  summarize(mean_score = mean(score, na.rm = TRUE), .groups = "drop") %>%
-  filter(!is.na(reactive_id)) %>%
-  mutate(
-    time = factor(time, levels = time_levels),
-    group = "TR"
-  )
-# --- Plot ---
-p <- lapply(ucell_cols, function(sig) {
-  mat <- df_tr %>%
-    filter(signature == sig) %>%
-    select(time, reactive_id, mean_score) %>%
-    pivot_wider(names_from = reactive_id, values_from = mean_score) %>%
-    column_to_rownames("time") %>%
-    as.matrix()
-  mat <- mat[time_levels, , drop = FALSE]
-  ph <- pheatmap(
-    mat,
-    cluster_rows = FALSE,
-    cluster_cols = FALSE,
-    cellheight = 15,
-    cellwidth = 15,
-    color = viridis(50, option = "C"),
-    main = sig,
-    fontsize_row = 10,
-    fontsize_col = 6,
-    na_col = "white",
-    silent = TRUE
-  )
-  ggplotify::as.ggplot(ph$gtable)
-})
-ggsave(filename = file.path(plot_dir, paste0("signatures_", compartment, ".pdf")), width = 15, height = 15, plot = wrap_plots(p, ncol = 2))
-```
-
-# Pheno x traj
-
-First, calculate key frequencies over time-points. Frequencies are the fraction of CD8+ non-naïve cells with TRB per timepoint, pooling bulk and PD-1^hi-enriched libraries, so PD-1+ clones are over-represented; they are not blood frequencies (see the bulk TCRβ repertoire in Fig. 3f).
-
-```{r}
-# --- Calculate longitudinal frequencies ---
-clono_freq <- obj@meta.data %>%
-  filter(
-    time %in% c("pre", "post1", "post2", "post6"),
-    # --- Only TRB-containing clonotypes, to allow matching with the deep-sequencing data ---
-    stringr::str_detect(chains, "TRB"),
-    !is.na(key)
-  ) %>%
-  select(key, TCRb, time) %>%
-  dplyr::count(time, key, TCRb, name = "n_cells") %>%
-  group_by(time) %>%
-  mutate(
-    total_cells_time = sum(n_cells),
-    frequency = n_cells / total_cells_time
-  ) %>%
-  ungroup() %>%
-  tidyr::complete(
-    nesting(key, TCRb),
-    time = c("pre", "post1", "post2", "post6")
-  ) %>%
-  group_by(time) %>%
-  mutate(
-    total_cells_time = dplyr::first(
-      total_cells_time[!is.na(total_cells_time)],
-      default = 0L
-    )
-  ) %>%
-  ungroup() %>%
-  mutate(
-    time_numeric = dplyr::recode(
-      time,
-      "pre" = 0,
-      "post1" = 14,
-      "post2" = 42,
-      "post6" = 140
-    ),
-    n_cells = tidyr::replace_na(n_cells, 0L),
-    frequency = tidyr::replace_na(frequency, 0.0001),
-    time = factor(
-      time,
-      levels = c("pre", "post1", "post2", "post6")
-    )
-  ) %>%
-  arrange(key, TCRb, time_numeric) %>%
-  select(
-    key,
-    TCRb,
-    time,
-    time_numeric,
-    n_cells,
-    total_cells_time,
-    frequency
-  )
-```
-
-```{r}
-# --- Annotate, plot and save each time point ---
-for (i in levels(clono_freq$time)) {
-  time <- i
-  # --- Annotate clonotypes ---
-  annotation <- obj@meta.data %>%
-    filter(
-      .data$time == .env$time,
-      stringr::str_detect(chains, "TRB")
-    ) %>%
-    dplyr::count(key, TCRb, manual.annotation, name = "n_cells") %>%
-    filter(!is.na(manual.annotation)) %>%
-    group_by(key) %>%
-    mutate(
-      max_n_cells = max(n_cells),
-      n_majority_annotations = sum(n_cells == max_n_cells)
-    ) %>%
-    filter(
-      n_cells == max_n_cells,
-      n_majority_annotations == 1
-    ) %>%
-    ungroup() %>%
-    mutate(annotation_status = "Majority annotation") %>%
-    select(
-      key,
-      TCRb,
-      manual.annotation,
-      n_cells,
-      annotation_status
-    ) %>%
-    arrange(key, TCRb)
-  # --- Save annotation table ---
-  write.table(
-    annotation,
-    file = file.path(
-      traj_table_dir,
-      paste0("Single-cell_", compartment, "_", time, ".tsv")
-    ),
-    sep = "\t",
-    quote = FALSE,
-    row.names = FALSE
-  )
-  # --- Add phenotype to longitudinal frequencies ---
-  clono_pheno <- clono_freq %>%
-    inner_join(
-      annotation %>%
-        distinct(key, TCRb, .keep_all = TRUE),
-      by = c("key", "TCRb")
-    ) %>%
-    arrange(key, TCRb, time_numeric)
-  assign(
-    paste0("clono_pheno_", time),
-    clono_pheno
-  )
-  # --- Plot longitudinal trajectories ---
-  p_clono_pheno <- ggplot(
-    clono_pheno,
-    aes(
-      x = time_numeric,
-      y = frequency,
-      group = interaction(key, TCRb),
-      color = manual.annotation
-    )
-  ) +
-    geom_line(
-      linewidth = 0.35,
-      alpha = 0.75
-    ) +
-    facet_wrap(
-      ~ manual.annotation,
-      ncol = 7
-    ) +
-    scale_x_continuous(
-      breaks = c(0, 14, 42, 140),
-      expand = expansion(mult = c(0.02, 0.02))
-    ) +
-    scale_y_log10(
-      breaks = 10^(-4:1),
-      labels = c(
-        "0.0001",
-        "0.001",
-        "0.01",
-        "0.1",
-        "1",
-        "10"
-      )
-    ) +
-    scale_color_manual(
-      values = manual_colors,
-      drop = FALSE
-    ) +
-    labs(
-      x = "Time",
-      y = "Clonotype frequency (fraction of CD8+ non-naïve cells, bulk + PD-1^hi libraries)"
-    ) +
-    theme_classic() +
-    theme(
-      axis.title = element_text(
-        size = 10,
-        color = "black"
-      ),
-      axis.text = element_text(
-        size = 8,
-        color = "black"
-      ),
-      axis.line = element_line(
-        linewidth = 0.25,
-        color = "black"
-      ),
-      axis.ticks = element_line(
-        linewidth = 0.15,
-        color = "black"
-      ),
-      axis.ticks.length = unit(
-        1.5,
-        "pt"
-      ),
-      panel.border = element_rect(
-        fill = NA,
-        linewidth = 0.4,
-        color = "black"
-      ),
-      panel.grid.major.x = element_line(
-        linewidth = 0.3,
-        linetype = "dashed",
-        color = "grey85"
-      ),
-      panel.grid.minor.x = element_blank(),
-      panel.grid.major.y = element_blank(),
-      panel.grid.minor.y = element_blank(),
-      strip.background = element_blank(),
-      strip.text = element_text(
-        size = 9,
-        color = "black"
-      ),
-      legend.position = "none",
-      panel.spacing.x = unit(
-        0.8,
-        "lines"
-      ),
-      aspect.ratio = 0.5,
-      plot.margin = margin(
-        5,
-        5,
-        5,
-        5
-      )
-    )
-  print(p_clono_pheno)
-  # --- Save plot ---
-  ggsave(
-    filename = file.path(
-      traj_plot_dir,
-      paste0("Single-cell_", compartment, "_", time, ".png")
-    ),
-    plot = p_clono_pheno,
-    width = 16,
-    height = 4.5,
-    units = "in",
-    dpi = 600,
-    bg = "white"
-  )
-}
-rm(i, time)
-```
-
 ## Plots
 
-### Fig. 3a
+### Phenotype UMAP and pie
 
 UMAP manual.annotation
 
@@ -401,26 +112,7 @@ p <- DimPlot(
 ) +
   ggtitle("Non-naïve CD8+ T cells") +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("Figure3a_", compartment, "_umap_manual.annotation.pdf")), width = 7.5, height = 7.5, plot = p)
-print(p)
-```
-
-UMAP cloneSize
-
-```{r}
-p <- DimPlot(
-  obj,
-  reduction = "umap",
-  group.by = "cloneSize",
-  cols = clone_colors,
-  pt.size = 0.5,
-  alpha = 1,
-  label = FALSE,
-  order = c("Hyperexpanded (100 < X <= 500)", "Large (20 < X <= 100)", "Medium (5 < X <= 20)", "Small (1 < X <= 5)", "Single (X = 1)")
-) +
-  ggtitle("Non-naïve CD8+ T cells") +
-  theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("Figure3a_", compartment, "_umap_cloneSize.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_manual.annotation.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -440,39 +132,20 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("Figure3a_", compartment, "_piechart_manual.annotation.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_manual.annotation.pdf")), width = 7.5, height = 7.5, plot = p)
 ```
 
-Piechart cloneSize
-
-```{r}
-cluster_col <- "time"
-category_col <- "cloneSize"
-p <- plot_cluster_percentages(
-  obj,
-  clusters = cluster_col,
-  category = category_col,
-  title = paste0(cluster_col, "_", category_col),
-  colors = clone_colors,
-  horizontal = FALSE,
-  exclude = "none",
-  limits = NULL,
-  remove = FALSE
-)
-ggsave(filename = file.path(plot_dir, paste0("Figure3a_", compartment, "_piechart_cloneSize.pdf")), width = 7.5, height = 7.5, plot = p)
-```
-
-### Fig. 3b
+### Reactivity UMAP
 
 Reactivity
 
 ```{r}
 p <- plot_umap_shadow(obj, "reactivity", reactivity_colors, na_value = "NA", ncol = 3)
-ggsave(filename = file.path(plot_dir, paste0("Figure3b_", compartment, "_umap_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. 3c
+### Reactivity alluvial and tumor-reactive phenotype pie
 
 Alluvial plots of reactive PBLs (cellCount)
 
@@ -577,7 +250,7 @@ p <- ggplot2::ggplot(
     strip.background = ggplot2::element_blank(),
     strip.text = ggplot2::element_text(face = "plain")
   )
-ggsave(filename = file.path(plot_dir, paste0("Figure3c_", compartment, "_alluvial_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_alluvial_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
 print(p)
 ```
 
@@ -598,11 +271,11 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("Figure3c_", compartment, "_piechart_pheno_TR.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_pheno_TR.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. 3d
+### Tumor-reactive IDs UMAP
 
 Location in the UMAP of the TCR library-tested PBL-TILs and their reactivity.
 
@@ -745,11 +418,11 @@ p <- ggplot2::ggplot() +
     axis.line = ggplot2::element_line(linewidth = 0.25),
     axis.ticks = ggplot2::element_line(linewidth = 0.25)
   )
-ggsave(filename = file.path(plot_dir, paste0("Figure3d_", compartment, "_umap_reactive_IDs.pdf")), width = 10, height = 10, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_reactive_IDs.pdf")), width = 10, height = 10, plot = p)
 print(p)
 ```
 
-### Fig. 3e
+### Tumor-reactive IDs alluvial
 
 Alluvial plots of selected reactive PBLs.
 
@@ -875,11 +548,11 @@ p <- ggplot2::ggplot(
     strip.background = ggplot2::element_blank(),
     strip.text = ggplot2::element_text(face = "plain")
   )
-ggsave(filename = file.path(plot_dir, paste0("Figure3e_", compartment, "_alluvial_reactive_IDs.pdf")), width = 10, height = 10, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_alluvial_reactive_IDs.pdf")), width = 10, height = 10, plot = p)
 print(p)
 ```
 
-### Fig. 3f
+### Tumor-reactive IDs trajectories
 
 Longitudinal CDR-3β repertoires of tumor-reactive PBLs
 
@@ -1022,11 +695,11 @@ p <- ggplot2::ggplot() +
     title = "Longitudinal CDR3 beta trajectories of tumor-reactive TCRs by emergence"
   ) +
   tcr_theme_trajectory()
-ggsave(filename = file.path(plot_dir, paste0("Figure3f_", compartment, "_trajectory_reactive_IDs.pdf")), width = 17.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_trajectory_reactive_IDs.pdf")), width = 17.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S7e
+### Cluster, ProjecTILs, PD-1 and tested-TCR UMAPs
 
 Clusters
 
@@ -1044,7 +717,7 @@ p <- DimPlot(
 ) +
   ggtitle("Non-naïve CD8+ T cells") +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7e_", compartment, "_umap_cluster_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_cluster_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1062,27 +735,7 @@ p <- DimPlot(
 ) +
   ggtitle("Non-naïve CD8+ T cells") +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7e_", compartment, "_umap_PD-1_enrichment.pdf")), width = 7.5, height = 7.5, plot = p)
-print(p)
-```
-
-Piecharts PD-1_enrichment
-
-```{r}
-cluster_col <- stacas_col
-category_col <- "enrichment"
-p <- plot_cluster_percentages(
-  obj,
-  clusters = cluster_col,
-  category = category_col,
-  title = paste0(cluster_col, "_", category_col),
-  colors = c("bulk" = "gray80", "pd1" = "#3c4b99"),
-  horizontal = FALSE,
-  exclude = "none",
-  limits = NULL,
-  remove = FALSE
-)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7e_", compartment, "_piechart_PD-1_enrichment.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_PD-1_enrichment.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1100,7 +753,7 @@ p <- DimPlot(
 ) +
   ggtitle("Non-naïve CD8+ T cells") +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7e_", compartment, "_umap_ProjecTILs_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_ProjecTILs_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1133,11 +786,11 @@ p <- DimPlot(
     "_TCRs"
   )) +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7e_", compartment, "_umap_tested_TCRs.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_tested_TCRs.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S8a
+### Phenotype marker dotplot
 
 Dotplots phenotype
 
@@ -1282,11 +935,11 @@ p <- p +
       title.position = "top"
     )
   )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8a_", compartment, "_dotplot_phenotypes.pdf")), width = 15, height = 5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_dotplot_phenotypes.pdf")), width = 15, height = 5, plot = p)
 print(p)
 ```
 
-### Fig. S8b
+### Clone size UMAP and barplots
 
 UMAP temporal cloneSize
 
@@ -1304,7 +957,7 @@ p <- DimPlot(
 ) +
   ggtitle("Non-naïve CD8+ T cells") +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS8b_", compartment, "_umap_cloneSize_time.pdf")), width = 12.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_cloneSize_time.pdf")), width = 12.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1325,7 +978,7 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8b_", compartment, "_barplot_cloneSize_day14.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_barplot_cloneSize_day14.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1344,11 +997,11 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8b_", compartment, "_barplot_cloneSize_day42.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_barplot_cloneSize_day42.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S8c
+### Tested TCRs per timepoint
 
 Temporal TCR library distribution (UMAP)
 
@@ -1379,7 +1032,7 @@ p <- DimPlot(
     "_TCRs"
   )) +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS8c_", compartment, "_umap_tested_TCRs_time.pdf")), width = 12.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_tested_TCRs_time.pdf")), width = 12.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1400,7 +1053,7 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8c_", compartment, "_barplot_TCRlibrary_day0.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_barplot_TCRlibrary_day0.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1421,7 +1074,7 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8c_", compartment, "_barplot_TCRlibrary_day14.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_barplot_TCRlibrary_day14.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1442,7 +1095,7 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8c_", compartment, "_barplot_TCRlibrary_day42.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_barplot_TCRlibrary_day42.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1463,11 +1116,11 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8c_", compartment, "_barplot_TCRlibrary_day140.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_barplot_TCRlibrary_day140.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S8d
+### Reactivity UMAP per timepoint
 
 General overview of reactive PBL distribution.
 
@@ -1535,13 +1188,13 @@ p <- ggplot2::ggplot(
     strip.background = ggplot2::element_blank(),
     strip.text = ggplot2::element_text(face = "plain")
   )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8d_", compartment, "_umap_reactivity_time.pdf")), width = 12.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_reactivity_time.pdf")), width = 12.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S8e
+### Phenotype pies of the other reactivity groups
 
-Additional alluvial plots are generated for Fig. 3c.
+Their alluvial is drawn with the reactivity alluvial, above.
 Piechart phenotype of Non-reactive
 
 ```{r}
@@ -1559,7 +1212,7 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8e_", compartment, "_piechart_pheno_NR.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_pheno_NR.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1580,7 +1233,7 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8e_", compartment, "_piechart_pheno_Auto-reactive.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_pheno_Auto-reactive.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1601,7 +1254,7 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8e_", compartment, "_piechart_pheno_EBV.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_pheno_EBV.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
@@ -1622,11 +1275,11 @@ p <- plot_cluster_percentages(
   limits = NULL,
   remove = FALSE
 )
-ggsave(filename = file.path(plot_dir, paste0("FigureS8e_", compartment, "_piechart_pheno_CMV.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_pheno_CMV.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S9a
+### PBL-TIL alluvial and pies
 
 General overview of PBL-TIL distribution.
 
@@ -1709,11 +1362,52 @@ p <- ggplot2::ggplot(
     strip.background = ggplot2::element_blank(),
     strip.text = ggplot2::element_text(face = "plain")
   )
-ggsave(filename = file.path(plot_dir, paste0("FigureS9a_", compartment, "_alluvial_TIL_manual.annotation.pdf")), width = 7.5, height = 5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_alluvial_TIL_manual.annotation.pdf")), width = 7.5, height = 5, plot = p)
 print(p)
 ```
 
-### Fig. S9b
+Piechart phenotype of PBL-TIL (cells whose TCRβ is in the tumor biopsy) at each time point.
+
+```{r}
+obj.sub <- subset(obj, subset = tumor == "yes")
+cluster_col <- "time"
+category_col <- "manual.annotation"
+p <- plot_cluster_percentages(
+  obj.sub,
+  clusters = cluster_col,
+  category = category_col,
+  title = paste0(cluster_col, "_", category_col),
+  colors = manual_colors,
+  horizontal = FALSE,
+  exclude = "none",
+  limits = NULL,
+  remove = FALSE
+)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_pheno_PBL-TIL.pdf")), width = 7.5, height = 7.5, plot = p)
+print(p)
+```
+
+Piechart of tumor overlap at each time point: share of all non-naïve CD8 cells that are PBL-TIL (yes) or not (no; cells without TCRβ count as no).
+
+```{r}
+cluster_col <- "time"
+category_col <- "tumor"
+p <- plot_cluster_percentages(
+  obj,
+  clusters = cluster_col,
+  category = category_col,
+  title = paste0(cluster_col, "_", category_col),
+  colors = binary_colors,
+  horizontal = FALSE,
+  exclude = "none",
+  limits = NULL,
+  remove = FALSE
+)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_piechart_tumor_overlap.pdf")), width = 7.5, height = 7.5, plot = p)
+print(p)
+```
+
+### PBL-TIL tumor-reactive IDs UMAP
 
 Location in the UMAP of the TCR library-tested PBL-TILs and their reactivity.
 
@@ -1903,121 +1597,7 @@ p <- ggplot2::ggplot() +
     axis.line = ggplot2::element_line(linewidth = 0.25),
     axis.ticks = ggplot2::element_line(linewidth = 0.25)
   )
-ggsave(filename = file.path(plot_dir, paste0("FigureS9b_", compartment, "_umap_PBL_TIL_reactive_ID.pdf")), width = 10, height = 10, plot = p)
-print(p)
-```
-
-### Fig. S9c
-
-Alluvial plots of reactive PBL-TILs.
-
-```{r}
-highlighted_clones <- c("ID.024", "ID.640", "ID.746")
-time_levels <- c("pre", "post1", "post2", "post6")
-alluvial_col <- "manual.annotation"
-alluvial_palette <- manual_colors
-alluvial_na_label <- "NA"
-alluvial_na_col <- "gray85"
-id_col <- if ("id" %in% colnames(obj@meta.data)) "id" else "matched_ID"
-if (!alluvial_col %in% colnames(obj@meta.data)) {
-  stop("Column not found in obj@meta.data: ", alluvial_col)
-}
-df <- obj@meta.data %>%
-  dplyr::filter(.data[[id_col]] %in% highlighted_clones) %>%
-  dplyr::mutate(
-    id = factor(.data[[id_col]], levels = highlighted_clones),
-    time = factor(as.character(time), levels = time_levels),
-    state = as.character(.data[[alluvial_col]]),
-    state = ifelse(is.na(state) | state %in% c("", "NA", "<NA>"), alluvial_na_label, state)
-  ) %>%
-  dplyr::select(id, time, state)
-state_levels <- unique(as.character(df$state))
-state_levels <- c(intersect(names(alluvial_palette), state_levels), sort(setdiff(state_levels, names(alluvial_palette))))
-state_levels <- state_levels[!is.na(state_levels)]
-if (is.null(names(alluvial_palette))) {
-  state_cols <- setNames(alluvial_palette[seq_along(state_levels)], state_levels)
-} else {
-  state_cols <- alluvial_palette[state_levels]
-}
-if (alluvial_na_label %in% state_levels && alluvial_na_label %in% names(state_cols) && is.na(state_cols[alluvial_na_label])) {
-  state_cols[alluvial_na_label] <- alluvial_na_col
-}
-if (alluvial_na_label %in% state_levels && !alluvial_na_label %in% names(state_cols)) {
-  state_cols <- c(state_cols, setNames(alluvial_na_col, alluvial_na_label))
-}
-if (any(is.na(state_cols))) {
-  stop("Some levels are missing in alluvial_palette: ", paste(state_levels[is.na(state_cols)], collapse = ", "))
-}
-df_summary <- df %>%
-  dplyr::count(id, time, state, name = "n") %>%
-  dplyr::group_by(id) %>%
-  tidyr::complete(
-    time = factor(time_levels, levels = time_levels),
-    state = factor(state_levels, levels = state_levels),
-    fill = list(n = 0)
-  ) %>%
-  dplyr::ungroup() %>%
-  dplyr::mutate(
-    id = factor(id, levels = highlighted_clones),
-    time = factor(as.character(time), levels = time_levels),
-    state = factor(as.character(state), levels = state_levels)
-  ) %>%
-  dplyr::filter(n > 0)
-if (nrow(df_summary) == 0) {
-  stop("No cells found for highlighted_clones.")
-}
-max_y <- df_summary %>%
-  dplyr::group_by(id, time) %>%
-  dplyr::summarise(total = sum(n), .groups = "drop") %>%
-  dplyr::pull(total) %>%
-  max(na.rm = TRUE)
-# --- Plot ---
-p <- ggplot2::ggplot(
-  df_summary,
-  ggplot2::aes(x = time, stratum = state, alluvium = state, y = n, fill = state)
-) +
-  ggalluvial::geom_flow(stat = "alluvium", lode.guidance = "frontback", alpha = 0.75) +
-  ggalluvial::geom_stratum(color = "black", linewidth = 0.25) +
-  ggplot2::geom_text(
-    stat = "stratum",
-    ggplot2::aes(label = ggplot2::after_stat(count)),
-    size = 3
-  ) +
-  ggplot2::facet_wrap(~id, ncol = 1) +
-  ggplot2::scale_y_continuous(
-    limits = c(0, max_y),
-    expand = ggplot2::expansion(mult = c(0, 0.05))
-  ) +
-  ggplot2::scale_fill_manual(
-    values = state_cols,
-    limits = names(state_cols),
-    breaks = names(state_cols),
-    drop = FALSE,
-    name = alluvial_col
-  ) +
-  ggplot2::scale_x_discrete(drop = FALSE, limits = time_levels) +
-  ggplot2::labs(x = "Time", y = "Cell count") +
-  ggplot2::guides(
-    fill = ggplot2::guide_legend(
-      title = alluvial_col,
-      nrow = 2,
-      byrow = TRUE
-    )
-  ) +
-  ggplot2::theme_minimal(base_size = 12) +
-  ggplot2::theme(
-    aspect.ratio = 0.5,
-    legend.position = "bottom",
-    legend.box = "horizontal",
-    legend.title = ggplot2::element_text(size = 10),
-    legend.text = ggplot2::element_text(size = 9),
-    legend.key.size = grid::unit(0.4, "cm"),
-    axis.line = ggplot2::element_line(linewidth = 0.25),
-    axis.ticks = ggplot2::element_line(linewidth = 0.25),
-    strip.background = ggplot2::element_blank(),
-    strip.text = ggplot2::element_text(face = "plain")
-  )
-ggsave(filename = file.path(plot_dir, paste0("FigureS9c_", compartment, "_alluvial_PBL_TIL_reactive_ID.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_PBL_TIL_reactive_ID.pdf")), width = 10, height = 10, plot = p)
 print(p)
 ```
 
@@ -2048,7 +1628,7 @@ message("Number of TCRs tested in ", compartment, ": ", length(unique(unlist(str
 table(obj$reactivity, useNA = "ifany")
 ```
 
-### Fig. S7a
+### Cluster UMAP
 
 Clusters
 
@@ -2066,29 +1646,11 @@ p <- DimPlot(
 ) +
   ggtitle(stacas_col) +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7a_", compartment, "_umap_cluster_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_cluster_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-ProjecTILs_annotations
-
-```{r}
-p <- DimPlot(
-  obj,
-  reduction = "umap",
-  group.by = "functional.cluster",
-  cols = phenotype_colors,
-  pt.size = 0.15,
-  alpha = 1,
-  label = FALSE
-) +
-  ggtitle("projectils") +
-  theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7a_", compartment, "_umap_ProjecTILs_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
-print(p)
-```
-
-### Fig. S7b
+### PD-1 enrichment UMAP
 
 UMAP PD-1_enrichment
 
@@ -2104,28 +1666,11 @@ p <- DimPlot(
 ) +
   ggtitle("enrichment") +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7b_", compartment, "_umap_PD-1_enrichment.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_PD-1_enrichment.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-```{r}
-p <- DimPlot(
-  obj,
-  reduction = "umap",
-  group.by = "cloneSize",
-  cols = clone_colors,
-  pt.size = 0.15,
-  alpha = 1,
-  label = FALSE,
-  order = c("Hyperexpanded (100 < X <= 500)", "Large (20 < X <= 100)", "Medium (5 < X <= 20)", "Small (1 < X <= 5)", "Single (X = 1)")
-) +
-  ggtitle("clonesize") +
-  theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7b_", compartment, "_umap_cloneSize.pdf")), width = 7.5, height = 7.5, plot = p)
-print(p)
-```
-
-### Fig. S7c
+### Tested TCRs UMAP
 
 Tested TCR library
 
@@ -2155,17 +1700,17 @@ p <- DimPlot(
     "_TCRs"
   )) +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7c_", compartment, "_umap_tested_TCRs.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_tested_TCRs.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S7d
+### Reactivity UMAP
 
 Reactivity
 
 ```{r}
 p <- plot_umap_shadow(obj, "reactivity", reactivity_colors, na_value = "NA", ncol = 3)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7d_", compartment, "_umap_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
 print(p)
 ```
 
@@ -2193,7 +1738,7 @@ message("Number of TCRs tested in ", compartment, ": ", length(unique(unlist(str
 table(obj$reactivity, useNA = "ifany")
 ```
 
-### Fig. S7a
+### Cluster UMAP
 
 Clusters
 
@@ -2211,29 +1756,11 @@ p <- DimPlot(
 ) +
   ggtitle(stacas_col) +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7a_", compartment, "_umap_cluster_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_cluster_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-ProjecTILs_annotations
-
-```{r}
-p <- DimPlot(
-  obj,
-  reduction = "umap",
-  group.by = "functional.cluster",
-  cols = phenotype_colors,
-  pt.size = 0.15,
-  alpha = 1,
-  label = FALSE
-) +
-  ggtitle("projectils") +
-  theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7a_", compartment, "_umap_ProjecTILs_annotations.pdf")), width = 7.5, height = 7.5, plot = p)
-print(p)
-```
-
-### Fig. S7b
+### PD-1 enrichment UMAP
 
 UMAP PD-1_enrichment
 
@@ -2249,28 +1776,11 @@ p <- DimPlot(
 ) +
   ggtitle("enrichment") +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7b_", compartment, "_umap_PD-1_enrichment.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_PD-1_enrichment.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-```{r}
-p <- DimPlot(
-  obj,
-  reduction = "umap",
-  group.by = "cloneSize",
-  cols = clone_colors,
-  pt.size = 0.15,
-  alpha = 1,
-  label = FALSE,
-  order = c("Hyperexpanded (100 < X <= 500)", "Large (20 < X <= 100)", "Medium (5 < X <= 20)", "Small (1 < X <= 5)", "Single (X = 1)")
-) +
-  ggtitle("clonesize") +
-  theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7b_", compartment, "_umap_cloneSize.pdf")), width = 7.5, height = 7.5, plot = p)
-print(p)
-```
-
-### Fig. S7c
+### Tested TCRs UMAP
 
 Tested TCR library
 
@@ -2300,17 +1810,17 @@ p <- DimPlot(
     "_TCRs"
   )) +
   theme(aspect.ratio = 1)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7c_", compartment, "_umap_tested_TCRs.pdf")), width = 7.5, height = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_tested_TCRs.pdf")), width = 7.5, height = 7.5, plot = p)
 print(p)
 ```
 
-### Fig. S7d
+### Reactivity UMAP
 
 Reactivity
 
 ```{r}
 p <- plot_umap_shadow(obj, "reactivity", reactivity_colors, na_value = "NA", ncol = 3)
-ggsave(filename = file.path(plot_dir, paste0("FigureS7d_", compartment, "_umap_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
+ggsave(filename = file.path(plot_dir, paste0(compartment, "_umap_reactivity.pdf")), height = 7.5, width = 7.5, plot = p)
 print(p)
 ```
 
