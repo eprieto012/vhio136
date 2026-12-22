@@ -73,16 +73,3 @@ Fig.S09d	main	single-cell/integrated/plots-manuscript/cd8_int_nn_{alluvial_TIL_m
 Fig.S09e	main	single-cell/integrated/plots-manuscript/cd8_int_nn_umap_PBL_TIL_reactive_ID.pdf	scripts/single-cell/rmd/m03-plots-analyses.Rmd	
 Fig.S10a	main	long-tracking/expanding-phenotype/figures/signatures_waves_upset.pdf	scripts/long-tracking/script-expanding-phenotype.Rmd	
 Fig.S10b	main	single-cell/DEG-signatures/vhio136/cd8_int_nn/performance/iTAG_signature_{pre,post1,post2,post6}.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	panel b (cumulative curves), CD3+ and CD3+ PD-1+
--	table	single-cell/DEG-signatures/yossef-cohort/{bulk,cd8_nn}/performance/auc_{per_patient,summary,tests}.tsv + auc_sentence.txt	scripts/single-cell/rmd/m05-signatures-yossef.Rmd	per-patient AUC on the Yossef cohort; support the text (plots in exploratory/yossef-extra)
--	qc	single-cell/DEG-signatures/vhio136/cd8_int_nn/markers/plots-radar/*.pdf	scripts/single-cell/rmd/m04-signatures.Rmd	the other 39 marker plots (one per timepoint x comparison)
--	qc	single-cell/{vhio,rootpath,yossef-cohort}/plots-qc/	scripts/single-cell/rmd/m01-data-load-*.Rmd	per-batch QC
--	qc	single-cell/integrated/plots-qc/	scripts/single-cell/rmd/m02-data-integration.Rmd	integration QC (IC01-IC09)
--	qc	single-cell/integrated/tcell-state-annotation/figures/	scripts/single-cell/rmd/m06-tcell-state-annotation.Rmd	annotation agreement and markers per Monaco label
--	qc	tcr-library/edger/*/	scripts/tcr-library/rmd/script-hit-identification-TCL.Rmd	edgeR per comparison and single volcanoes
--	exploratory	exploratory/dominant-clones/	scripts/exploratory/script-dominant-clones.Rmd	the 24 largest day-14 CD8+ clonotypes over the series (not in the paper; moved 2026-12-21)
--	exploratory	exploratory/bulk-tcrb-extra/	scripts/exploratory/script-bulk-tcrb-extra.Rmd	traj_pbl_unseen, rank_pbl_non_neutral_zoom, biopsy_rank (from script-bulk-tcrb)
--	exploratory	exploratory/flow-phenotype-extra/	scripts/exploratory/script-flow-phenotype-extra.Rmd	cd4_pheno_markers, cd4_pheno_selected, cd4_zscore_markers, cd8_pheno_markers (from script-flow-phenotype)
--	exploratory	exploratory/single-cell-extra/	scripts/exploratory/script-single-cell-extra.Rmd	published-signature scores, cloneSize UMAP/pie, PD-1 pie, PBL-TIL reactive-ID alluvial, cd4/cd8_int ProjecTILs and cloneSize UMAPs, phenotype-trajectory tables (from m03)
--	exploratory	exploratory/bulk-sc-phenotype/	scripts/exploratory/script-bulk-sc-phenotype.Rmd	bulk trajectories coloured by single-cell state (was scripts/long-tracking/)
--	exploratory	exploratory/itag-extra/	scripts/exploratory/script-itag-extra.Rmd	iTAG_signature_all, iTAG_signature_heatmap_top_DEGs (from m04)
--	exploratory	exploratory/yossef-extra/{bulk,cd8_nn}/	scripts/exploratory/script-yossef-extra.Rmd	Yossef yield, curves, ROC and AUC forest plots (from m05)

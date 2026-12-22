@@ -361,7 +361,7 @@ results/
     └── DEG-signatures/              # iTAG signatures (m04) and their performance in Yossef et al. (m05)
 ```
 
-`results/figure-map.tsv` lists every panel of the figures with the file and the script that make it. Figure numbers are only in this table: scripts, sections and file names are descriptive, so a new figure order only changes the table. Panels marked `external` were drawn outside R (schematics, FlowJo, validation heatmaps). The other plots in `results/` are quality controls (`qc`).
+`results/figure-map.tsv` lists every panel of the figures with the file and the script that make it. Figure numbers are only in this table: scripts, sections and file names are descriptive, so a new figure order only changes the table. Panels marked `external` were drawn outside R (schematics, FlowJo, validation heatmaps). The table lists only figure panels (`main` or `external`); the other plots in `results/` are quality controls and are not listed.
 
 ## Reproducibility notes
 
