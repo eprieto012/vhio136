@@ -217,7 +217,7 @@ plot.cd4 <- data.cd4 %>%
   ) +
   labs(
     x = NULL,
-    y = "Frequency of CD4+ lymphocytes (%)",
+    y = "Marker+ cells within CD4+ PD-1 subset (%)",
     colour = NULL
   ) +
   theme_manuscript
@@ -357,7 +357,7 @@ plot.cd8 <- data.cd8 %>%
   ) +
   labs(
     x = NULL,
-    y = "Frequency of CD8+ lymphocytes (%)",
+    y = "Marker+ cells within CD8+ PD-1 subset (%)",
     colour = NULL
   ) +
   theme_manuscript
